@@ -23,6 +23,7 @@ const Discord = require('discord.js');
 const Path = require('path');
 
 const Constants = require('../util/constants.js');
+const DiscordButtons = require('../discordTools/discordButtons.js');
 const DiscordEmbeds = require('../discordTools/discordEmbeds.js');
 
 module.exports = {
@@ -49,6 +50,7 @@ module.exports = {
 	async execute(client, interaction) {
 		const instance = client.getInstance(interaction.guildId);
 		const rustplus = client.rustplusInstances[interaction.guildId];
+		const guildId = interaction.guildId;
 
 		const verifyId = Math.floor(100000 + Math.random() * 900000);
 		client.logInteraction(interaction, verifyId, 'slashCommand');
@@ -57,59 +59,70 @@ module.exports = {
 		await interaction.deferReply({ ephemeral: true });
 
 		if (!rustplus || (rustplus && !rustplus.isOperational)) {
-			const str = client.intlGet(interaction.guildId, 'notConnectedToRustServer');
+			const str = client.intlGet(guildId, 'notConnectedToRustServer');
 			await client.interactionEditReply(interaction, DiscordEmbeds.getActionInfoEmbed(1, str));
 			client.log(client.intlGet(null, 'warningCap'), str);
 			return;
 		}
 
-		switch (interaction.options.getSubcommand()) {
-			case 'all': {
-				await rustplus.map.writeMap(true, true);
-			} break;
+		const subcommand = interaction.options.getSubcommand();
 
-			case 'clean': {
-				/* Do nothing */
-			} break;
+		if (subcommand === 'clean') {
+			/* Clean map — no overlays, no buttons */
+			const file = new Discord.AttachmentBuilder(
+				Path.join(__dirname, '..', '..', `maps/${guildId}_map_clean.png`));
 
-			case 'monuments': {
-				await rustplus.map.writeMap(false, true);
-			} break;
+			await client.interactionEditReply(interaction, {
+				embeds: [DiscordEmbeds.getEmbed({
+					color: Constants.COLOR_DEFAULT,
+					image: `attachment://${guildId}_map_clean.png`,
+					footer: { text: instance.serverList[rustplus.serverId].title }
+				})],
+				files: [file],
+				ephemeral: true
+			});
+		} else {
+			/* Interactive map with layer toggle buttons */
+			let state;
+			switch (subcommand) {
+				case 'monuments': state = '1000000'; break;
+				case 'markers': state = '0110000'; break;
+				case 'all':
+				default: state = '1110010'; break;
+			}
 
-			case 'markers': {
-				await rustplus.map.writeMap(true, false);
-			} break;
+			const layers = {
+				monuments: state[0] === '1',
+				events: state[1] === '1',
+				players: state[2] === '1',
+				devices: state[3] === '1',
+				vending: state[4] === '1',
+				grid: state[5] === '1',
+				customMarkers: state[6] === '1'
+			};
 
-			default: {
-			} break;
-		}
+			await rustplus.map.writeMap(layers);
 
-		let file = null;
-		if (interaction.options.getSubcommand() === 'clean') {
-			file = new Discord.AttachmentBuilder(
-				Path.join(__dirname, '..', '..', `maps/${interaction.guildId}_map_clean.png`));
-		}
-		else {
-			file = new Discord.AttachmentBuilder(
-				Path.join(__dirname, '..', '..', `maps/${interaction.guildId}_map_full.png`));
+			const file = new Discord.AttachmentBuilder(
+				Path.join(__dirname, '..', '..', `maps/${guildId}_map_full.png`));
+
+			await client.interactionEditReply(interaction, {
+				embeds: [DiscordEmbeds.getEmbed({
+					color: Constants.COLOR_DEFAULT,
+					image: `attachment://${guildId}_map_full.png`,
+					footer: { text: instance.serverList[rustplus.serverId].title }
+				})],
+				files: [file],
+				components: DiscordButtons.getMapButtons(guildId, state),
+				ephemeral: true
+			});
 		}
 
 		client.log(client.intlGet(null, 'infoCap'), client.intlGet(null, 'slashCommandValueChange', {
 			id: `${verifyId}`,
-			value: `${interaction.options.getSubcommand()}`
+			value: `${subcommand}`
 		}));
-
-		const fileName = (interaction.options.getSubcommand() === 'clean') ? 'clean' : 'full';
-		await client.interactionEditReply(interaction, {
-			embeds: [DiscordEmbeds.getEmbed({
-				color: Constants.COLOR_DEFAULT,
-				image: `attachment://${interaction.guildId}_map_${fileName}.png`,
-				footer: { text: instance.serverList[rustplus.serverId].title }
-			})],
-			files: [file],
-			ephemeral: true
-		});
-		rustplus.log(client.intlGet(interaction.guildId, 'infoCap'), client.intlGet(interaction.guildId,
-			'displayingMap', { mapName: fileName }));
+		rustplus.log(client.intlGet(guildId, 'infoCap'), client.intlGet(guildId,
+			'displayingMap', { mapName: subcommand }));
 	},
 };

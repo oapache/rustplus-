@@ -342,6 +342,30 @@ module.exports = {
                     changedSwitches.push(entityId);
                 }
             }
+            else if (content.autoDayNightOnOff === 9) { /* WATERING-CAN: toggle every cycle */
+                const newState = !content.active;
+                instance.serverList[serverId].switches[entityId].active = newState;
+                client.setInstance(guildId, instance);
+
+                rustplus.interactionSwitches.push(entityId);
+
+                const response = await rustplus.turnSmartSwitchAsync(entityId, newState);
+                if (!(await rustplus.isResponseValid(response))) {
+                    if (instance.serverList[serverId].switches[entityId].reachable) {
+                        await DiscordMessages.sendSmartSwitchNotFoundMessage(guildId, serverId, entityId);
+                    }
+                    instance.serverList[serverId].switches[entityId].reachable = false;
+
+                    rustplus.interactionSwitches = rustplus.interactionSwitches.filter(e => e !== entityId);
+                }
+                else {
+                    instance.serverList[serverId].switches[entityId].reachable = true;
+                }
+                client.setInstance(guildId, instance);
+
+                DiscordMessages.sendSmartSwitchMessage(guildId, serverId, entityId);
+                changedSwitches.push(entityId);
+            }
         }
 
         let groupsId = SmartSwitchGroupHandler.getGroupsFromSwitchList(

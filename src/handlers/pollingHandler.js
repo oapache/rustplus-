@@ -32,6 +32,17 @@ const VendingMachines = require('../handlers/vendingMachineHandler.js');
 
 module.exports = {
     pollingHandler: async function (rustplus, client) {
+        /* Guard: prevent overlapping poll cycles (setInterval doesn't await) */
+        if (rustplus._isPolling) return;
+        rustplus._isPolling = true;
+        try {
+            await module.exports._doPoll(rustplus, client);
+        } finally {
+            rustplus._isPolling = false;
+        }
+    },
+
+    _doPoll: async function (rustplus, client) {
         /* Poll information such as info, mapMarkers, teamInfo and time */
         let info = await rustplus.getInfoAsync();
         if (!(await rustplus.isResponseValid(info))) return;
@@ -56,6 +67,7 @@ module.exports = {
     handlers: async function (rustplus, client, info, mapMarkers, teamInfo, time) {
         await TeamHandler.handler(rustplus, client, teamInfo.teamInfo);
         rustplus.team.updateTeam(teamInfo.teamInfo);
+        rustplus.checkWatchZones();
 
         await SmartSwitchHandler.handler(rustplus, client, time.time);
         TimeHandler.handler(rustplus, client, time.time);

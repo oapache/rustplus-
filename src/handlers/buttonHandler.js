@@ -19,13 +19,16 @@
 */
 
 const Discord = require('discord.js');
+const Path = require('path');
 
 const Config = require('../../config');
+const Constants = require('../util/constants.js');
+const DiscordButtons = require('../discordTools/discordButtons.js');
+const DiscordEmbeds = require('../discordTools/discordEmbeds.js');
 const DiscordMessages = require('../discordTools/discordMessages.js');
+const DiscordModals = require('../discordTools/discordModals.js');
 const DiscordTools = require('../discordTools/discordTools.js');
 const SmartSwitchGroupHandler = require('./smartSwitchGroupHandler.js');
-const DiscordButtons = require('../discordTools/discordButtons.js');
-const DiscordModals = require('../discordTools/discordModals.js');
 
 module.exports = async (client, interaction) => {
     const instance = client.getInstance(interaction.guildId);
@@ -647,8 +650,12 @@ module.exports = async (client, interaction) => {
         client.setInstance(guildId, instance);
     }
     else if (interaction.customId.startsWith('SmartSwitchOn') ||
-        interaction.customId.startsWith('SmartSwitchOff')) {
-        const ids = JSON.parse(interaction.customId.replace('SmartSwitchOn', '').replace('SmartSwitchOff', ''));
+        interaction.customId.startsWith('SmartSwitchOff') ||
+        interaction.customId.startsWith('SmartSwitchToggle')) {
+        const ids = JSON.parse(interaction.customId
+            .replace('SmartSwitchToggle', '')
+            .replace('SmartSwitchOn', '')
+            .replace('SmartSwitchOff', ''));
         const server = instance.serverList[ids.serverId];
 
         if (!server || (server && !server.switches.hasOwnProperty(ids.entityId))) {
@@ -664,7 +671,12 @@ module.exports = async (client, interaction) => {
         clearTimeout(rustplus.currentSwitchTimeouts[ids.entityId]);
         delete rustplus.currentSwitchTimeouts[ids.entityId];
 
-        const active = (interaction.customId.startsWith('SmartSwitchOn')) ? true : false;
+        let active;
+        if (interaction.customId.startsWith('SmartSwitchToggle')) {
+            active = !server.switches[ids.entityId].active;
+        } else {
+            active = interaction.customId.startsWith('SmartSwitchOn');
+        }
         const prevActive = server.switches[ids.entityId].active;
         server.switches[ids.entityId].active = active;
         client.setInstance(guildId, instance);
@@ -1152,6 +1164,49 @@ module.exports = async (client, interaction) => {
         }));
 
         await DiscordMessages.sendTrackerMessage(guildId, ids.trackerId, interaction);
+    }
+    else if (interaction.customId.startsWith('MapToggle')) {
+        const data = JSON.parse(interaction.customId.replace('MapToggle', ''));
+        const layerIndex = { m: 0, e: 1, p: 2, d: 3, v: 4, g: 5, c: 6 };
+
+        /* Toggle the clicked layer */
+        let stateArr = data.s.split('');
+        stateArr[layerIndex[data.l]] = stateArr[layerIndex[data.l]] === '1' ? '0' : '1';
+        const newState = stateArr.join('');
+
+        const layers = {
+            monuments: newState[0] === '1',
+            events: newState[1] === '1',
+            players: newState[2] === '1',
+            devices: newState[3] === '1',
+            vending: newState[4] === '1',
+            grid: newState[5] === '1',
+            customMarkers: newState[6] === '1'
+        };
+
+        if (!rustplus || !rustplus.isOperational) return;
+
+        await interaction.deferUpdate();
+
+        await rustplus.map.writeMap(layers);
+
+        const mapPath = Path.join(__dirname, '..', '..', `maps/${guildId}_map_full.png`);
+        const file = new Discord.AttachmentBuilder(mapPath);
+
+        await interaction.editReply({
+            embeds: [DiscordEmbeds.getEmbed({
+                color: Constants.COLOR_DEFAULT,
+                image: `attachment://${guildId}_map_full.png`,
+                footer: { text: instance.serverList[rustplus.serverId].title }
+            })],
+            files: [file],
+            components: DiscordButtons.getMapButtons(guildId, newState)
+        });
+
+        client.log(client.intlGet(null, 'infoCap'), client.intlGet(null, 'buttonValueChange', {
+            id: `${verifyId}`,
+            value: `MapToggle ${data.l} -> ${newState}`
+        }));
     }
 
     client.log(client.intlGet(null, 'infoCap'), client.intlGet(null, 'userButtonInteractionSuccess', {

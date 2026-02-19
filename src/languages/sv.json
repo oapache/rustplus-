@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} since the Traveling Vendor was on the map.",
     "timeSinceWipe": "{time} sedan kartan rensades.",
     "timeTill": "Tid till {event}",
-    "timeTillDaylight": "{time} innan dag.",
-    "timeTillNightfall": "{time} innan natt.",
     "timeTillStructureDecay": "{time} before {type} wall decay.",
     "timeUntilUnlocksAt": "{time} tills låses upp vid {location}.",
     "timer": "Timer: {message}.",

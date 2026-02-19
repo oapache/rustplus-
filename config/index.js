@@ -26,9 +26,9 @@ module.exports = {
         reconnectIntervalMs: process.env.RPP_RECONNECT_INTERVAL || 15000,
     },
     discord: {
-        username: process.env.RPP_DISCORD_USERNAME || 'rustplusplus',
-        clientId: process.env.RPP_DISCORD_CLIENT_ID || '',
-        token: process.env.RPP_DISCORD_TOKEN || '',
+        username: process.env.RPP_DISCORD_USERNAME || 'SRBot',
+        clientId: process.env.RPP_DISCORD_CLIENT_ID || '1470426625207439565',
+        token: process.env.RPP_DISCORD_TOKEN || 'MTQ3MDQyNjYyNTIwNzQzOTU2NQ.GxQ3_5.R1ptxjTUHuhFI5gsT2JRj1K8_ekJUQXxZ2k_6Q',
         needAdminPrivileges: process.env.RPP_NEED_ADMIN_PRIVILEGES || true, /* If true, only admins can delete (server, switch..), manage credentials and reset a channel */
     }
 };

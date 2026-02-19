@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} seit der Reisende Händler auf der Karte war.",
     "timeSinceWipe": "{time} seit Wipe.",
     "timeTill": "Dauer bis {event}",
-    "timeTillDaylight": "{time} bis Tagesanbruch.",
-    "timeTillNightfall": "{time} bis Nachteinbruch.",
     "timeTillStructureDecay": "{time} bis Wand ({type}) zerfällt.",
     "timeUntilUnlocksAt": "{time} bis Entsperrung [{location}].",
     "timer": "Timer: {message}.",

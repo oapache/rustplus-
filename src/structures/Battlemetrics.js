@@ -199,6 +199,19 @@ class Battlemetrics {
     }
 
     /**
+     *  Construct the Battlemetrics API call for getting player session history.
+     *  @param {number} playerId The id of the player.
+     *  @param {number} serverId The id of the server to filter sessions.
+     *  @param {number} pageSize Number of sessions to retrieve per page.
+     *  @return {string} The Battlemetrics API call string.
+     */
+    GET_PLAYER_SESSIONS_API_CALL(playerId, serverId, pageSize = 100) {
+        let url = `https://api.battlemetrics.com/players/${playerId}/relationships/sessions?page[size]=${pageSize}`;
+        if (serverId) url += `&filter[servers]=${serverId}`;
+        return url;
+    }
+
+    /**
      *  Construct the Battlemetrics player profile URL.
      *  @param {number} id The id of the player.
      *  @return {string} The Battlemetrics player profile URL.
@@ -468,6 +481,39 @@ class Battlemetrics {
         if (!data) return [];
 
         return this.#parseProfileDataApiResponse(data);
+    }
+
+    /**
+     *  Get session history for a player on this server.
+     *  @param {string} playerId The id of the player.
+     *  @param {number} maxPages Maximum number of pages to fetch (default 3 = ~300 sessions).
+     *  @return {Array} Array of { start, stop } session objects, newest first.
+     */
+    async getPlayerSessions(playerId, maxPages = 3) {
+        const sessions = [];
+        let url = this.GET_PLAYER_SESSIONS_API_CALL(playerId, this.id);
+
+        for (let page = 0; page < maxPages; page++) {
+            const data = await this.request(url);
+            if (!data || !data.data) break;
+
+            for (const session of data.data) {
+                if (session.type !== 'session') continue;
+                sessions.push({
+                    start: session.attributes.start,
+                    stop: session.attributes.stop || null
+                });
+            }
+
+            /* Follow pagination link if available */
+            if (data.links && data.links.next) {
+                url = data.links.next;
+            } else {
+                break;
+            }
+        }
+
+        return sessions;
     }
 
     /**

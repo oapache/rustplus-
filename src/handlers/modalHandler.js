@@ -21,6 +21,7 @@
 const Discord = require('discord.js');
 
 const Battlemetrics = require('../structures/Battlemetrics');
+const BattlemetricsHandler = require('./battlemetricsHandler.js');
 const Constants = require('../util/constants.js');
 const DiscordMessages = require('../discordTools/discordMessages.js');
 const Keywords = require('../util/keywords.js');
@@ -336,6 +337,11 @@ module.exports = async (client, interaction) => {
 
             if (name && bmInstance) {
                 playerId = Object.keys(bmInstance.players).find(e => bmInstance.players[e]['name'] === name);
+                if (!playerId) {
+                    const nameLower = name.toLowerCase();
+                    playerId = Object.keys(bmInstance.players)
+                        .find(e => bmInstance.players[e]['name'].toLowerCase() === nameLower);
+                }
                 if (!playerId) playerId = null;
             }
         }
@@ -355,6 +361,10 @@ module.exports = async (client, interaction) => {
             playerId: playerId
         });
         client.setInstance(interaction.guildId, instance);
+
+        /* Trigger raid analysis for the newly added player (async, non-blocking) */
+        BattlemetricsHandler.refreshRaidAnalysis(client, interaction.guildId, ids.trackerId)
+            .catch(() => { /* Silently ignore analysis errors on add */ });
 
         client.log(client.intlGet(null, 'infoCap'), client.intlGet(null, 'modalValueChange', {
             id: `${verifyId}`,

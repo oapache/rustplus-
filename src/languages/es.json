@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} since the Traveling Vendor was on the map.",
     "timeSinceWipe": "{time} desde el wipe.",
     "timeTill": "Tiempo para {event}",
-    "timeTillDaylight": "{time} para el día.",
-    "timeTillNightfall": "{time} para la noche.",
     "timeTillStructureDecay": "{time} antes de la caída de la pared {type}.",
     "timeUntilUnlocksAt": "{time} para que se desbloquee en {location}.",
     "timer": "Temporizador: {message}.",

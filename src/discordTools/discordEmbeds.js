@@ -24,6 +24,7 @@ const Client = require('../../index.ts');
 const Constants = require('../util/constants.js');
 const DiscordTools = require('./discordTools.js');
 const InstanceUtils = require('../util/instanceUtils.js');
+const RaidAnalysis = require('../util/raidAnalysis.js');
 const Timer = require('../util/timer');
 
 function isValidUrl(url) {
@@ -121,123 +122,190 @@ module.exports = {
 
         const successful = bmInstance && bmInstance.lastUpdateSuccessful ? true : false;
 
+        /* Determine if any tracked player is online for dynamic color */
+        let hasOnline = false;
+        let hasOffline = false;
+        if (tracker.players.length > 0 && bmInstance && successful) {
+            for (const player of tracker.players) {
+                if (bmInstance.players.hasOwnProperty(player.playerId)) {
+                    if (bmInstance.players[player.playerId]['status']) {
+                        hasOnline = true;
+                    } else {
+                        hasOffline = true;
+                    }
+                }
+            }
+        }
+
+        let embedColor = Constants.COLOR_DEFAULT;
+        if (tracker.players.length > 0) {
+            embedColor = hasOnline ? Constants.COLOR_ACTIVE : Constants.COLOR_INACTIVE;
+        }
+
+        /* Build title with grid location */
+        let title = tracker.name;
+        if (tracker.gridLocation) {
+            title += ` — \uD83D\uDCCD ${tracker.gridLocation}`;
+        }
+
+        /* Build compact description */
         const battlemetricsLink = `[${battlemetricsId}](${Constants.BATTLEMETRICS_SERVER_URL}${battlemetricsId})`;
         const serverStatus = !successful ? Constants.NOT_FOUND_EMOJI :
             (bmInstance.server_status ? Constants.ONLINE_EMOJI : Constants.OFFLINE_EMOJI);
 
-        let description = `__**Battlemetrics ID:**__ ${battlemetricsLink}\n`;
-        description += `__**${Client.client.intlGet(guildId, 'serverId')}:**__ ${tracker.serverId}\n`;
-        description += `__**${Client.client.intlGet(guildId, 'serverStatus')}:**__ ${serverStatus}\n`;
-        description += `__**${Client.client.intlGet(guildId, 'streamerMode')}:**__ `;
-        description += (!bmInstance ? Constants.NOT_FOUND_EMOJI : (bmInstance.streamerMode ?
-            Client.client.intlGet(guildId, 'onCap') : Client.client.intlGet(guildId, 'offCap'))) + '\n';
-        description += `__**${Client.client.intlGet(guildId, 'clanTag')}:**__ `;
-        description += tracker.clanTag !== '' ? `\`${tracker.clanTag}\`` : '';
+        let description = `${serverStatus} **${tracker.title}**\n`;
+        description += `BM: ${battlemetricsLink}`;
+        if (tracker.clanTag !== '') {
+            description += ` \u2022 Tag: \`${tracker.clanTag}\``;
+        }
 
+        /* Build player fields */
         let totalCharacters = description.length;
-        let fieldIndex = 0
-        let playerName = [''], playerId = [''], playerStatus = [''];
-        let playerNameCharacters = 0, playerIdCharacters = 0, playerStatusCharacters = 0;
-        for (const player of tracker.players) {
-            let name = `${player.name}`;
+        const fields = [];
 
-            const nameMaxLength = Constants.EMBED_FIELD_MAX_WIDTH_LENGTH_3;
-            name = name.length <= nameMaxLength ? name : name.substring(0, nameMaxLength - 2) + '..';
-            name += '\n';
+        if (tracker.players.length === 0) {
+            fields.push({
+                name: '\u200B',
+                value: Client.client.intlGet(guildId, 'trackerNoPlayers'),
+                inline: false
+            });
+        } else {
+            let fieldIndex = 0;
+            let playerName = [''], playerId = [''], playerStatus = [''];
+            let playerNameCharacters = 0, playerIdCharacters = 0, playerStatusCharacters = 0;
+            for (const player of tracker.players) {
+                let name = `${player.name}`;
 
-            let id = '';
-            let status = '';
+                const nameMaxLength = Constants.EMBED_FIELD_MAX_WIDTH_LENGTH_3;
+                name = name.length <= nameMaxLength ? name : name.substring(0, nameMaxLength - 2) + '..';
+                name += '\n';
 
-            const steamIdLink = Constants.GET_STEAM_PROFILE_LINK(player.steamId);
-            const bmIdLink = Constants.GET_BATTLEMETRICS_PROFILE_LINK(player.playerId);
+                let id = '';
+                let status = '';
 
-            const isNewLine = (player.steamId !== null && player.playerId !== null) ? true : false;
-            id += `${player.steamId !== null ? steamIdLink : ''}`;
-            id += `${player.steamId !== null && player.playerId !== null ? ' /\n' : ''}`;
-            id += `${player.playerId !== null ? bmIdLink : ''}`;
-            id += `${player.steamId === null && player.playerId === null ?
-                Client.client.intlGet(guildId, 'empty') : ''}`;
-            id += '\n';
+                const steamIdLink = Constants.GET_STEAM_PROFILE_LINK(player.steamId);
+                const bmIdLink = Constants.GET_BATTLEMETRICS_PROFILE_LINK(player.playerId);
 
-            if (!bmInstance.players.hasOwnProperty(player.playerId) || !successful) {
-                status += `${Constants.NOT_FOUND_EMOJI}\n`;
-            }
-            else {
-                let time = null;
-                if (bmInstance.players[player.playerId]['status']) {
-                    time = bmInstance.getOnlineTime(player.playerId);
-                    status += `${Constants.ONLINE_EMOJI}`;
+                const isNewLine = (player.steamId !== null && player.playerId !== null) ? true : false;
+                id += `${player.steamId !== null ? steamIdLink : ''}`;
+                id += `${player.steamId !== null && player.playerId !== null ? ' /\n' : ''}`;
+                id += `${player.playerId !== null ? bmIdLink : ''}`;
+                id += `${player.steamId === null && player.playerId === null ?
+                    Client.client.intlGet(guildId, 'empty') : ''}`;
+                id += '\n';
+
+                if (!bmInstance || !bmInstance.players.hasOwnProperty(player.playerId) || !successful) {
+                    status += `${Constants.NOT_FOUND_EMOJI}\n`;
                 }
                 else {
-                    time = bmInstance.getOfflineTime(player.playerId);
-                    status += `${Constants.OFFLINE_EMOJI}`;
+                    let time = null;
+                    if (bmInstance.players[player.playerId]['status']) {
+                        time = bmInstance.getOnlineTime(player.playerId);
+                        status += `${Constants.ONLINE_EMOJI}`;
+                    }
+                    else {
+                        time = bmInstance.getOfflineTime(player.playerId);
+                        status += `${Constants.OFFLINE_EMOJI}`;
+                    }
+                    status += time !== null ? ` [${time[1]}]\n` : '\n';
                 }
-                status += time !== null ? ` [${time[1]}]\n` : '\n';
+
+                if (isNewLine) {
+                    name += '\n';
+                    status += '\n';
+                }
+
+                if (totalCharacters + (name.length + id.length + status.length) >= Constants.EMBED_MAX_TOTAL_CHARACTERS) {
+                    break;
+                }
+
+                if ((playerNameCharacters + name.length) > Constants.EMBED_MAX_FIELD_VALUE_CHARACTERS ||
+                    (playerIdCharacters + id.length) > Constants.EMBED_MAX_FIELD_VALUE_CHARACTERS ||
+                    (playerStatusCharacters + status.length) > Constants.EMBED_MAX_FIELD_VALUE_CHARACTERS) {
+                    fieldIndex += 1;
+
+                    playerName.push('');
+                    playerId.push('');
+                    playerStatus.push('');
+
+                    playerNameCharacters = 0;
+                    playerIdCharacters = 0;
+                    playerStatusCharacters = 0;
+                }
+
+                playerNameCharacters += name.length;
+                playerIdCharacters += id.length;
+                playerStatusCharacters += status.length;
+
+                totalCharacters += name.length + id.length + status.length;
+
+                playerName[fieldIndex] += name;
+                playerId[fieldIndex] += id;
+                playerStatus[fieldIndex] += status;
             }
 
-            if (isNewLine) {
-                name += '\n';
-                status += '\n';
+            for (let i = 0; i < (fieldIndex + 1); i++) {
+                fields.push({
+                    name: i === 0 ? `__${Client.client.intlGet(guildId, 'name')}__` : '\u200B',
+                    value: playerName[i] !== '' ? playerName[i] : Client.client.intlGet(guildId, 'empty'),
+                    inline: true
+                });
+                fields.push({
+                    name: i === 0 ? `__${Client.client.intlGet(guildId, 'steamId')}__ /\n` +
+                        `__${Client.client.intlGet(guildId, 'battlemetricsId')}__` : '\u200B',
+                    value: playerId[i] !== '' ? playerId[i] : Client.client.intlGet(guildId, 'empty'),
+                    inline: true
+                });
+                fields.push({
+                    name: i === 0 ? `__${Client.client.intlGet(guildId, 'status')}__` : '\u200B',
+                    value: playerStatus[i] !== '' ? playerStatus[i] : Client.client.intlGet(guildId, 'empty'),
+                    inline: true
+                });
             }
-
-            if (totalCharacters + (name.length + id.length + status.length) >= Constants.EMBED_MAX_TOTAL_CHARACTERS) {
-                break;
-            }
-
-            if ((playerNameCharacters + name.length) > Constants.EMBED_MAX_FIELD_VALUE_CHARACTERS ||
-                (playerIdCharacters + id.length) > Constants.EMBED_MAX_FIELD_VALUE_CHARACTERS ||
-                (playerStatusCharacters + status.length) > Constants.EMBED_MAX_FIELD_VALUE_CHARACTERS) {
-                fieldIndex += 1;
-
-                playerName.push('');
-                playerId.push('');
-                playerStatus.push('');
-
-                playerNameCharacters = 0;
-                playerIdCharacters = 0;
-                playerStatusCharacters = 0;
-            }
-
-            playerNameCharacters += name.length;
-            playerIdCharacters += id.length;
-            playerStatusCharacters += status.length;
-
-            totalCharacters += name.length + id.length + status.length;
-
-            playerName[fieldIndex] += name;
-            playerId[fieldIndex] += id;
-            playerStatus[fieldIndex] += status;
         }
 
-        const fields = [];
-        for (let i = 0; i < (fieldIndex + 1); i++) {
-            fields.push({
-                name: i === 0 ? `__${Client.client.intlGet(guildId, 'name')}__\n\u200B` : '\u200B',
-                value: playerName[i] !== '' ? playerName[i] : Client.client.intlGet(guildId, 'empty'),
-                inline: true
-            });
-            fields.push({
-                name: i === 0 ? `__${Client.client.intlGet(guildId, 'steamId')}__ /\n` +
-                    `__${Client.client.intlGet(guildId, 'battlemetricsId')}__` : '\u200B',
-                value: playerId[i] !== '' ? playerId[i] : Client.client.intlGet(guildId, 'empty'),
-                inline: true
-            });
-            fields.push({
-                name: i === 0 ? `__${Client.client.intlGet(guildId, 'status')}__\n\u200B` : '\u200B',
-                value: playerStatus[i] !== '' ? playerStatus[i] : Client.client.intlGet(guildId, 'empty'),
-                inline: true
-            });
-        }
-
-        return module.exports.getEmbed({
-            title: `${tracker.name}`,
-            color: Constants.COLOR_DEFAULT,
+        const embedOptions = {
+            title: title,
+            color: embedColor,
             description: description,
             thumbnail: `${tracker.img}`,
             footer: { text: `${tracker.title}` },
             fields: fields,
             timestamp: true
-        });
+        };
+
+        /* Raid analysis summary field — show per-player best raid window */
+        const raidLines = [];
+        for (const player of tracker.players) {
+            if (player.raidAnalysis && player.raidAnalysis.bestRaidStart !== undefined) {
+                const a = player.raidAnalysis;
+                const startStr = RaidAnalysis.formatHour(a.bestRaidStart);
+                const endStr = RaidAnalysis.formatHour(a.bestRaidEnd);
+                const confEmoji = a.confidence === 'high' ? '\uD83D\uDFE2' :
+                    a.confidence === 'medium' ? '\uD83D\uDFE1' : '\uD83D\uDD34';
+                const shortName = player.name.length > 14 ?
+                    player.name.substring(0, 12) + '..' : player.name;
+                raidLines.push(
+                    `${confEmoji} **${shortName}**: \`${startStr} - ${endStr} UTC\` (~${a.avgDailyPlayHours}h/d)`
+                );
+            }
+        }
+        if (raidLines.length > 0) {
+            fields.push({
+                name: `\uD83C\uDF19 ${Client.client.intlGet(guildId, 'bestRaidTime')}`,
+                value: raidLines.join('\n'),
+                inline: false
+            });
+        }
+
+        /* Main embed image: composite (grid + heatmap), grid only, or heatmap only */
+        if (tracker.compositeImage) {
+            embedOptions.image = `attachment://tracker_composite_${trackerId}.png`;
+        } else if (tracker.gridImage) {
+            embedOptions.image = `attachment://tracker_grid_${trackerId}.png`;
+        }
+
+        return module.exports.getEmbed(embedOptions);
     },
 
     getSmartAlarmEmbed: function (guildId, serverId, entityId) {
@@ -1049,16 +1117,83 @@ module.exports = {
         const pairServer = `${repository}/blob/master/docs/pair_and_connect_to_server.md`;
         const commands = `${repository}/blob/master/docs/commands.md`;
 
-        const description =
+        const links =
             `→ [${Client.client.intlGet(guildId, 'commandsHelpHowToCredentials')}](${credentials})\n` +
             `→ [${Client.client.intlGet(guildId, 'commandsHelpHowToPairServer')}](${pairServer})\n` +
             `→ [${Client.client.intlGet(guildId, 'commandsHelpCommandList')}](${commands})`;
+
+        const teamNav =
+            '`!locate <name>` - Locate a teammate\n' +
+            '`!nearby` - 3 closest teammates\n' +
+            '`!teammate <name>` - Full teammate info\n' +
+            '`!teamleader` / `!lead` - Team leader info\n' +
+            '`!ping [time]` - Broadcast your pos\n' +
+            '`!distance <A> <B>` - Distance between points\n' +
+            '`!monument [name]` - Monument locations';
+
+        const timeInfo =
+            '`!time` - Current time + day/night countdown (real time)\n' +
+            '`!day` - Time until daylight / nightfall with sunrise\n' +
+            '`!night` - Time until nightfall / daylight with sunset\n' +
+            '`!timer <sec> [msg]` / `!timers` - Set/list timers\n' +
+            '`!uptime` - Bot uptime\n' +
+            '`!wipe` - Time since wipe';
+
+        const events =
+            '`!cargo` - Cargo Ship status\n' +
+            '`!heli` - Patrol Helicopter status\n' +
+            '`!chinook` - Chinook 47 status\n' +
+            '`!small` / `!large` - Oil Rig status\n' +
+            '🆕 CH-47 crate drop → shows monument name';
+
+        const combat =
+            '`!raid <item>` - Raid cost (C4/Rockets/Sulfur)\n' +
+            '`!craft <item>` - Crafting details\n' +
+            '`!craftcalc <item> [qty]` - Raw materials\n' +
+            '`!research <item>` - Research cost\n' +
+            '`!recycle <item>` - Recycle output\n' +
+            '`!decay <item>` - Decay timer\n' +
+            '`!despawn <item>` - Despawn timer\n' +
+            '`!stack <item>` - Stack size';
+
+        const economy =
+            '`!price <item>` - Vending machine prices\n' +
+            '`!vend <item>` - Find items in vending machines\n' +
+            '`!market` - Traveling Vendor status';
+
+        const alerts =
+            '`!alert <player>` - Connect/disconnect alert\n' +
+            '`!alert list` / `!alert clear`\n' +
+            '`!watch <grid> [radius] [name]` - Zone watch\n' +
+            '`!watch list` / `!watch clear`';
+
+        const general =
+            '`!pop` `!team` `!online` `!offline` `!afk`\n' +
+            '`!alive <name>` - Player alive time\n' +
+            '`!death <name>` - Last death location\n' +
+            '`!connection <name>` - Connection history\n' +
+            '`!tc` - Tool Cupboard status\n' +
+            '`!upkeep` - TC upkeep details\n' +
+            '`!cam [monument]` - CCTV codes\n' +
+            '`!mute [time]` / `!unmute` - Mute bot\n' +
+            '`!ttr <text>` / `!trfr <text>` - Translate\n' +
+            '`!tts <text>` - Text to speech';
 
         return module.exports.getEmbed({
             color: Constants.COLOR_DEFAULT,
             timestamp: true,
             title: `rustplusplus Help`,
-            description: description
+            description: links,
+            footer: { text: 'Enhanced commands by ApachE' },
+            fields: [
+                { name: '🗺️ Team & Navigation', value: teamNav, inline: false },
+                { name: '⏰ Time & Timers', value: timeInfo, inline: false },
+                { name: '🚁 Events', value: events, inline: false },
+                { name: '⚔️ Combat & Items', value: combat, inline: false },
+                { name: '💰 Economy', value: economy, inline: false },
+                { name: '🔔 Alerts & Watches', value: alerts, inline: false },
+                { name: '⚙️ General', value: general, inline: false }
+            ]
         });
     },
 

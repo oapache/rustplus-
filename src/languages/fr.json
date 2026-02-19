@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} depuis que le vendeur ambulant était sur la carte.",
     "timeSinceWipe": "{time} avant le wipe.",
     "timeTill": "Temps pour {event}",
-    "timeTillDaylight": "{time} avant le jour.",
-    "timeTillNightfall": "{time} avant la tombée de la nuit.",
     "timeTillStructureDecay": "{time} avant {type} mur qui perds de la dura.",
     "timeUntilUnlocksAt": "{time} avant d'être débloquer en {location}.",
     "timer": "Temps: {message}.",

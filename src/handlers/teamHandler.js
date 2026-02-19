@@ -112,6 +112,7 @@ module.exports = {
                                 server: server.title
                             }));
                         rustplus.updateConnections(player.steamId, str);
+                        rustplus.checkAlerts(player.name, true);
                     }
 
                     if (player.isGoneOffline(playerUpdated)) {
@@ -125,6 +126,7 @@ module.exports = {
                                 server: server.title
                             }));
                         rustplus.updateConnections(player.steamId, str);
+                        rustplus.checkAlerts(player.name, false);
                     }
                     break;
                 }

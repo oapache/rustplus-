@@ -156,11 +156,21 @@ module.exports = {
 
         return new Discord.ActionRowBuilder().addComponents(
             module.exports.getButton({
-                customId: `SmartSwitch${entity.active ? 'Off' : 'On'}${identifier}`,
-                label: entity.active ?
-                    Client.client.intlGet(guildId, 'turnOffCap') :
-                    Client.client.intlGet(guildId, 'turnOnCap'),
-                style: entity.active ? DANGER : SUCCESS
+                customId: `SmartSwitchOn${identifier}`,
+                label: Client.client.intlGet(guildId, 'turnOnCap'),
+                style: SUCCESS,
+                disabled: entity.active
+            }),
+            module.exports.getButton({
+                customId: `SmartSwitchOff${identifier}`,
+                label: Client.client.intlGet(guildId, 'turnOffCap'),
+                style: DANGER,
+                disabled: !entity.active
+            }),
+            module.exports.getButton({
+                customId: `SmartSwitchToggle${identifier}`,
+                label: Client.client.intlGet(guildId, 'toggleCap'),
+                style: SECONDARY
             }),
             module.exports.getButton({
                 customId: `SmartSwitchEdit${identifier}`,
@@ -505,6 +515,11 @@ module.exports = {
                     style: Discord.ButtonStyle.Link,
                     label: 'REPOSITORY',
                     url: 'https://github.com/alexemanuelol/rustplusplus'
+                }),
+                module.exports.getButton({
+                    style: Discord.ButtonStyle.Link,
+                    label: 'ENHANCED BY ApachE',
+                    url: 'https://github.com/oapache/'
                 })
             ),
             new Discord.ActionRowBuilder().addComponents(
@@ -563,5 +578,42 @@ module.exports = {
                     label: Client.client.intlGet(guildId, 'battlemetricsGlobalLogoutCap'),
                     style: instance.generalSettings.battlemetricsGlobalLogout ? SUCCESS : DANGER
                 }))];
+    },
+
+    getMapButtons: function (guildId, state) {
+        /* Row 1: Monuments, Events, Players, Devices, Vending (5 max per row) */
+        const row1Defs = [
+            { key: 'm', emoji: '🗺️', i18n: 'mapLayerMonuments', idx: 0 },
+            { key: 'e', emoji: '⚡', i18n: 'mapLayerEvents', idx: 1 },
+            { key: 'p', emoji: '👥', i18n: 'mapLayerPlayers', idx: 2 },
+            { key: 'd', emoji: '🔧', i18n: 'mapLayerDevices', idx: 3 },
+            { key: 'v', emoji: '🏪', i18n: 'mapLayerVending', idx: 4 }
+        ];
+
+        /* Row 2: Grid, Custom Markers */
+        const row2Defs = [
+            { key: 'g', emoji: '📐', i18n: 'mapLayerGrid', idx: 5 },
+            { key: 'c', emoji: '📌', i18n: 'mapLayerCustomMarkers', idx: 6 }
+        ];
+
+        const makeButton = (layer) => {
+            const isOn = state[layer.idx] === '1';
+            const label = Client.client.intlGet(guildId, layer.i18n);
+            const identifier = JSON.stringify({ l: layer.key, s: state });
+            return module.exports.getButton({
+                customId: `MapToggle${identifier}`,
+                label: `${label} ${isOn ? '✅' : '❌'}`,
+                style: isOn ? SUCCESS : SECONDARY,
+                emoji: layer.emoji
+            });
+        };
+
+        const row1Buttons = row1Defs.map(makeButton);
+        const row2Buttons = row2Defs.map(makeButton);
+
+        return [
+            new Discord.ActionRowBuilder().addComponents(...row1Buttons),
+            new Discord.ActionRowBuilder().addComponents(...row2Buttons)
+        ];
     },
 }

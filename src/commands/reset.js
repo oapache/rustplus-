@@ -205,6 +205,74 @@ module.exports = {
 				}));
 			} break;
 
+			case 'config': {
+				// Reset general settings
+				instance.generalSettings = {
+					language: 'en',
+					voiceGender: 'male',
+					prefix: '!',
+					muteInGameBotMessages: false,
+					trademark: 'NOT SHOWING',
+					inGameCommandsEnabled: true,
+					fcmAlarmNotificationEnabled: false,
+					fcmAlarmNotificationEveryone: false,
+					smartAlarmNotifyInGame: true,
+					smartSwitchNotifyInGameWhenChangedFromDiscord: false,
+					leaderCommandEnabled: true,
+					leaderCommandOnlyForPaired: false,
+					commandDelay: 0,
+					connectionNotify: false,
+					afkNotify: true,
+					deathNotify: true,
+					mapWipeNotifyEveryone: false,
+					itemAvailableInVendingMachineNotifyInGame: true,
+					displayInformationBattlemetricsAllOnlinePlayers: false,
+					battlemetricsServerNameChanges: true,
+					battlemetricsTrackerNameChanges: true,
+					battlemetricsGlobalNameChanges: false,
+					battlemetricsGlobalLogin: true,
+					battlemetricsGlobalLogout: true
+				};
+
+				// Reset notification settings
+				const defaultNotificationSettings = {
+					image: '',
+					discord: true,
+					inGame: true,
+					voice: true
+				};
+
+				const notificationEvents = [
+					'cargoShipDetectedSetting',
+					'cargoShipLeftSetting',
+					'cargoShipEgressSetting',
+					'cargoShipDockingAtHarborSetting',
+					'patrolHelicopterDetectedSetting',
+					'patrolHelicopterLeftSetting',
+					'patrolHelicopterDestroyedSetting',
+					'lockedCrateOilRigUnlockedSetting',
+					'heavyScientistCalledSetting',
+					'chinook47DetectedSetting',
+					'travelingVendorDetectedSetting',
+					'travelingVendorHaltedSetting'
+				];
+
+				for (const event of notificationEvents) {
+					if (instance.notificationSettings[event]) {
+						instance.notificationSettings[event].discord = true;
+						instance.notificationSettings[event].inGame = true;
+						instance.notificationSettings[event].voice = true;
+					}
+				}
+
+				client.setInstance(guild.id, instance);
+
+				client.log(client.intlGet(null, 'infoCap'), client.intlGet(null, 'slashCommandValueChange', {
+					id: `${verifyId}`,
+					value: `config`
+				}));
+			} break;
+
 			case 'alarms': {
 				const rustplus = client.rustplusInstances[guild.id];
 				if (rustplus && rustplus.isOperational) {

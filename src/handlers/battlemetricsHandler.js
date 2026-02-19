@@ -21,6 +21,7 @@
 const Constants = require('../util/constants.js');
 const DiscordMessages = require('../discordTools/discordMessages.js');
 const DiscordTools = require('../discordTools/discordTools.js');
+const RaidAnalysis = require('../util/raidAnalysis.js');
 const Scrape = require('../util/scrape.js');
 
 module.exports = {
@@ -84,20 +85,35 @@ module.exports = {
                         if (player.name !== name) {
                             await module.exports.trackerNewNameDetected(client, guildId, trackerId, battlemetricsId,
                                 player.name, name);
-
-                            const newPlayerId = Object.keys(bmInstance.players)
-                                .find(e => bmInstance.players[e]['name'] === name);
-                            player.playerId = newPlayerId ? newPlayerId : null;
                             player.name = name;
+                        }
+
+                        /* Always try to resolve playerId if still null */
+                        if (player.playerId === null) {
+                            const nameLower = name.toLowerCase();
+                            /* Exact match first, then case-insensitive fallback */
+                            let newPlayerId = Object.keys(bmInstance.players)
+                                .find(e => bmInstance.players[e]['name'] === name);
+                            if (!newPlayerId) {
+                                newPlayerId = Object.keys(bmInstance.players)
+                                    .find(e => bmInstance.players[e]['name'].toLowerCase() === nameLower);
+                            }
+                            player.playerId = newPlayerId ? newPlayerId : null;
                         }
                     }
 
                     client.setInstance(guildId, instance);
 
                     if (firstTime) {
+                        await module.exports.refreshRaidAnalysis(client, guildId, trackerId);
                         await DiscordMessages.sendTrackerMessage(guildId, trackerId);
                         continue;
                     }
+                }
+
+                /* Refresh stale raid analyses (runs during steam profile cycle ~30 min) */
+                if (searchSteamProfiles) {
+                    await module.exports.refreshRaidAnalysis(client, guildId, trackerId);
                 }
 
                 const trackerPlayerIds = content.players.map(e => e.playerId);
@@ -436,5 +452,81 @@ module.exports = {
 
         await DiscordMessages.sendBattlemetricsEventMessage(guildId, battlemetricsId, title, description, null,
             instance.trackers[trackerId].everyone);
+    },
+
+    /**
+     *  Refresh raid time analysis for all players in a tracker.
+     *  Fetches BM session history for players whose analysis is stale or missing,
+     *  generates heatmap images, and composes the final tracker image.
+     */
+    refreshRaidAnalysis: async function (client, guildId, trackerId) {
+        const Path = require('path');
+        const instance = client.getInstance(guildId);
+        const tracker = instance.trackers[trackerId];
+        if (!tracker) return;
+
+        const bmInstance = client.battlemetricsInstances[tracker.battlemetricsId];
+        if (!bmInstance || !bmInstance.lastUpdateSuccessful) return;
+
+        let changed = false;
+
+        for (const player of tracker.players) {
+            if (!player.playerId) continue;
+
+            /* Skip if analysis is still fresh */
+            if (RaidAnalysis.isAnalysisFresh(player.raidAnalysis)) continue;
+
+            try {
+                /* Try BM API sessions first */
+                let sessions = await bmInstance.getPlayerSessions(player.playerId);
+
+                /* Fallback: use local connection log if API fails or returns too few */
+                if (!sessions || sessions.length < 3) {
+                    if (bmInstance.players.hasOwnProperty(player.playerId)) {
+                        sessions = RaidAnalysis.buildSessionsFromConnectionLog(
+                            bmInstance.players[player.playerId]['connectionLog']
+                        );
+                    }
+                }
+
+                if (!sessions || sessions.length < 3) continue;
+
+                const analysis = RaidAnalysis.analyzeRaidTime(sessions);
+                if (analysis) {
+                    player.raidAnalysis = analysis;
+                    changed = true;
+
+                    /* Generate individual heatmap image */
+                    const heatmapDir = Path.join(__dirname, '..', '..', 'maps');
+                    const heatmapPath = Path.join(heatmapDir,
+                        `heatmap_${guildId}_${trackerId}_${player.playerId}.png`);
+
+                    await RaidAnalysis.generateHeatmapImage(analysis, player.name, heatmapPath);
+                    player.heatmapImage = heatmapPath;
+                }
+            } catch (e) {
+                client.log(client.intlGet(null, 'errorCap'),
+                    `Raid analysis failed for player ${player.playerId}: ${e.message}`, 'error');
+            }
+        }
+
+        if (changed) {
+            /* Compose final tracker image (grid + first player's heatmap) */
+            const firstHeatmap = tracker.players.find(p => p.heatmapImage);
+            if (firstHeatmap) {
+                const compositeDir = Path.join(__dirname, '..', '..', 'maps');
+                const compositePath = Path.join(compositeDir,
+                    `tracker_composite_${guildId}_${trackerId}.png`);
+
+                const result = await RaidAnalysis.composeTrackerImage(
+                    tracker.gridImage || null,
+                    firstHeatmap.heatmapImage,
+                    compositePath
+                );
+                tracker.compositeImage = result;
+            }
+
+            client.setInstance(guildId, instance);
+        }
     },
 }

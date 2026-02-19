@@ -47,12 +47,18 @@ module.exports = {
                 if (x < 0 || x > correctedMapSize) {
                     str += (x < 0) ? Client.client.intlGet(rustplus.guildId, 'westOfGrid') :
                         Client.client.intlGet(rustplus.guildId, 'eastOfGrid');
-                    str += ` ${module.exports.getGridPosNumberY(y, correctedMapSize)}`;
+                    const clampedX = (x < 0) ? 0 : correctedMapSize - 1;
+                    const letter = module.exports.getGridPosLettersX(clampedX, correctedMapSize);
+                    const number = module.exports.getGridPosNumberY(y, correctedMapSize);
+                    str += ` ${letter}${number}`;
                 }
                 else {
                     str += (y < 0) ? Client.client.intlGet(rustplus.guildId, 'southOfGrid') :
                         Client.client.intlGet(rustplus.guildId, 'northOfGrid');
-                    str += ` ${module.exports.getGridPosLettersX(x, correctedMapSize)}`;
+                    const letter = module.exports.getGridPosLettersX(x, correctedMapSize);
+                    const clampedY = (y < 0) ? correctedMapSize - 1 : 0;
+                    const number = module.exports.getGridPosNumberY(clampedY, correctedMapSize);
+                    str += ` ${letter}${number}`;
                 }
                 pos.location = str;
             }
@@ -154,5 +160,41 @@ module.exports = {
             return true;
         }
         return false;
+    },
+
+    lettersToNumber: function (letters) {
+        let num = 0;
+        for (let i = 0; i < letters.length; i++) {
+            num = num * 26 + (letters.charCodeAt(i) - 64);
+        }
+        return num;
+    },
+
+    parseGridString: function (gridString) {
+        const match = gridString.match(/^([A-Za-z]+)(\d+)$/);
+        if (!match) return null;
+        const letters = match[1].toUpperCase();
+        const colIndex = module.exports.lettersToNumber(letters);
+        const row = parseInt(match[2]);
+        return { col: colIndex - 1, row: row };
+    },
+
+    getGridCellBounds: function (gridString, mapSize) {
+        const parsed = module.exports.parseGridString(gridString);
+        if (!parsed) return null;
+
+        const correctedMapSize = module.exports.getCorrectedMapSize(mapSize);
+        const gridDiameter = module.exports.gridDiameter;
+        const numberOfGrids = Math.floor(correctedMapSize / gridDiameter);
+
+        if (parsed.col < 0 || parsed.col >= numberOfGrids) return null;
+        if (parsed.row < 0 || parsed.row >= numberOfGrids) return null;
+
+        const gameX1 = parsed.col * gridDiameter;
+        const gameX2 = (parsed.col + 1) * gridDiameter;
+        const gameY1 = (numberOfGrids - parsed.row - 1) * gridDiameter;
+        const gameY2 = (numberOfGrids - parsed.row) * gridDiameter;
+
+        return { gameX1, gameY1, gameX2, gameY2 };
     },
 }

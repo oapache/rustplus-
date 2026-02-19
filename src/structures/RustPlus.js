@@ -36,6 +36,8 @@ const Languages = require('../util/languages.js');
 const Logger = require('./Logger.js');
 const Map = require('../util/map.js');
 const RustPlusLite = require('../structures/RustPlusLite');
+const BattlemetricsHandler = require('../handlers/battlemetricsHandler.js');
+const Scrape = require('../util/scrape.js');
 const TeamHandler = require('../handlers/teamHandler.js');
 const Timer = require('../util/timer.js');
 
@@ -76,6 +78,11 @@ class RustPlus extends RustPlusLib {
         this.smartAlarmIntervalCounter = 20;        /* Counter to decide when smart alarms should be updated */
         this.interactionSwitches = [];              /* Stores the ids of smart switches that are interacted in-game. */
         this.messagesSentByBot = [];                /* Stores the last messages sent by the bot to the team chat */
+        this.muteUnmuteTimeout = null;                   /* Timeout id for auto-unmute after timed mute */
+        this.pingInterval = null;                        /* Interval id for periodic ping broadcasts */
+        this.pingTimeout = null;                         /* Timeout id for auto-stop ping after duration */
+        this.alertList = [];                             /* Player names to watch for connect/disconnect */
+        this.watchZones = [];                            /* {name, x, y, radius, alerted: Set} grid watches */
 
         /* Chat handler variables */
         this.inGameChatQueue = [];
@@ -238,7 +245,7 @@ class RustPlus extends RustPlusLib {
     }
 
     updateBotMessages(message) {
-        if (this.messagesSentByBot === Constants.BOT_MESSAGE_HISTORY_LIMIT) {
+        if (this.messagesSentByBot.length >= Constants.BOT_MESSAGE_HISTORY_LIMIT) {
             this.messagesSentByBot.pop();
         }
         this.messagesSentByBot.unshift(message);
@@ -247,6 +254,15 @@ class RustPlus extends RustPlusLib {
     deleteThisRustplusInstance() {
         this.isDeleted = true;
         this.disconnect();
+
+        /* Clean up timers */
+        if (this.muteUnmuteTimeout) {
+            clearTimeout(this.muteUnmuteTimeout);
+            this.muteUnmuteTimeout = null;
+        }
+        this.stopPing();
+        this.alertList = [];
+        this.watchZones = [];
 
         if (Client.client.rustplusInstances.hasOwnProperty(this.guildId)) {
             if (Client.client.rustplusInstances[this.guildId].serverId === this.serverId) {
@@ -272,6 +288,21 @@ class RustPlus extends RustPlusLib {
     }
 
     sendInGameMessage(message) {
+        /* Dedup: prevent sending the exact same message within 5 seconds */
+        if (!this._sentMessageDedup) this._sentMessageDedup = Object.create(null);
+        const now = Date.now();
+        const msgKey = typeof message === 'string' ? message : JSON.stringify(message);
+        if (this._sentMessageDedup[msgKey] && (now - this._sentMessageDedup[msgKey]) < 5000) {
+            return;
+        }
+        this._sentMessageDedup[msgKey] = now;
+        /* Clean old dedup entries periodically */
+        const keys = Object.keys(this._sentMessageDedup);
+        if (keys.length > 200) {
+            for (const key of keys) {
+                if (now - this._sentMessageDedup[key] > 10000) delete this._sentMessageDedup[key];
+            }
+        }
         InGameChatHandler.inGameChatHandler(this, Client.client, message);
     }
 
@@ -970,6 +1001,278 @@ class RustPlus extends RustPlusLib {
         str = str.slice(0, -2);
 
         return str;
+    }
+
+    getCommandRaid(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandRaid = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxRaid')}`;
+        const commandRaidEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxRaid')}`;
+
+        if (command.toLowerCase().startsWith(`${commandRaid} `)) {
+            command = command.slice(`${commandRaid} `.length).trim();
+        }
+        else {
+            command = command.slice(`${commandRaidEn} `.length).trim();
+        }
+
+        if (command === '') {
+            return Client.client.intlGet(this.guildId, 'raidUsage');
+        }
+
+        const durabilityDetails = Client.client.rustlabs.getDurabilityDetailsByName(command, 'explosive');
+        if (durabilityDetails === null) {
+            return Client.client.intlGet(this.guildId, 'noRaidDataFound', { name: command });
+        }
+
+        const [type, id, details, content] = durabilityDetails;
+        const itemName = type === 'items' ? Client.client.items.getName(id) : id;
+
+        /* Key raid tool IDs */
+        const RAID_TOOLS = {
+            '-1843426638': 'C4',
+            '349762871': 'Satchel',
+            '-742865266': 'Rocket',
+            '-1841918730': 'Explo 5.56'
+        };
+
+        const parts = [];
+        for (const entry of content) {
+            if (RAID_TOOLS[entry.toolId]) {
+                let part = `${RAID_TOOLS[entry.toolId]} x${entry.quantity}`;
+                if (entry.sulfur) part += ` (${entry.sulfur} sulfur)`;
+                parts.push(part);
+            }
+        }
+
+        if (parts.length === 0) {
+            return Client.client.intlGet(this.guildId, 'noRaidDataFound', { name: itemName });
+        }
+
+        return `${itemName}: ${parts.join(' | ')}`;
+    }
+
+    getCommandCraftcalc(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandCraftcalc = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxCraftcalc')}`;
+        const commandCraftcalcEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxCraftcalc')}`;
+
+        if (command.toLowerCase().startsWith(`${commandCraftcalc} `)) {
+            command = command.slice(`${commandCraftcalc} `.length).trim();
+        }
+        else {
+            command = command.slice(`${commandCraftcalcEn} `.length).trim();
+        }
+
+        if (command === '') {
+            return Client.client.intlGet(this.guildId, 'craftcalcUsage');
+        }
+
+        /* Parse item name and optional quantity */
+        const words = command.split(' ');
+        const lastWord = words[words.length - 1];
+        let itemSearchName, quantity;
+        if (!isNaN(lastWord) && words.length > 1) {
+            itemSearchName = words.slice(0, -1).join(' ');
+            quantity = parseInt(lastWord);
+        }
+        else {
+            itemSearchName = command;
+            quantity = 1;
+        }
+
+        const itemId = Client.client.items.getClosestItemIdByName(itemSearchName);
+        if (itemId === null || itemSearchName === '') {
+            return Client.client.intlGet(this.guildId, 'noItemWithNameFound', {
+                name: itemSearchName
+            });
+        }
+
+        const itemName = Client.client.items.getName(itemId);
+
+        /* Recursively resolve all raw materials */
+        const rawMaterials = {};
+        const resolveIngredients = (id, qty, depth) => {
+            if (depth > 10) {
+                const name = Client.client.items.getName(id) || id;
+                rawMaterials[name] = (rawMaterials[name] || 0) + qty;
+                return;
+            }
+            const craftDetails = Client.client.rustlabs.getCraftDetailsById(id);
+            if (craftDetails === null) {
+                /* Raw material — can't be crafted further */
+                const name = Client.client.items.getName(id) || id;
+                rawMaterials[name] = (rawMaterials[name] || 0) + qty;
+                return;
+            }
+            for (const ingredient of craftDetails[2].ingredients) {
+                resolveIngredients(ingredient.id, ingredient.quantity * qty, depth + 1);
+            }
+        };
+
+        resolveIngredients(itemId, quantity, 0);
+
+        if (Object.keys(rawMaterials).length === 0) {
+            return Client.client.intlGet(this.guildId, 'noItemWithNameFound', { name: itemName });
+        }
+
+        let str = quantity > 1 ? `${itemName} x${quantity}: ` : `${itemName}: `;
+        const parts = [];
+        for (const [name, qty] of Object.entries(rawMaterials)) {
+            parts.push(`${name} x${Math.ceil(qty)}`);
+        }
+        str += parts.join(', ');
+
+        return str;
+    }
+
+    getCommandPrice(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandPrice = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxPrice')}`;
+        const commandPriceEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxPrice')}`;
+
+        if (command.toLowerCase().startsWith(`${commandPrice} `)) {
+            command = command.slice(`${commandPrice} `.length).trim();
+        }
+        else {
+            command = command.slice(`${commandPriceEn} `.length).trim();
+        }
+
+        if (command === '') {
+            return Client.client.intlGet(this.guildId, 'priceUsage');
+        }
+
+        const itemId = Client.client.items.getClosestItemIdByName(command);
+        if (itemId === null) {
+            return Client.client.intlGet(this.guildId, 'noItemWithNameFound', { name: command });
+        }
+
+        const itemName = Client.client.items.getName(itemId);
+        const results = [];
+
+        for (const vm of this.mapMarkers.vendingMachines) {
+            for (const order of (vm.sellOrders || [])) {
+                if (order.itemId.toString() === itemId.toString()) {
+                    const currencyName = Client.client.items.getName(order.currencyId) || '?';
+                    results.push({
+                        cost: order.costPerItem,
+                        currency: currencyName,
+                        qty: order.quantity,
+                        stock: order.amountInStock,
+                        location: vm.location ? vm.location.string : '?',
+                        isBp: order.itemIsBlueprint
+                    });
+                }
+            }
+        }
+
+        if (results.length === 0) {
+            return Client.client.intlGet(this.guildId, 'priceNoneFound', { name: itemName });
+        }
+
+        /* Sort by cost ascending */
+        results.sort((a, b) => a.cost - b.cost);
+
+        const strings = [];
+        const limit = Math.min(results.length, 5);
+        for (let i = 0; i < limit; i++) {
+            const r = results[i];
+            const bpTag = r.isBp ? ' (BP)' : '';
+            strings.push(`${r.cost}x ${r.currency} → ${r.qty}x ${itemName}${bpTag} [${r.location}] stk:${r.stock}`);
+        }
+
+        if (results.length > 5) {
+            strings.push(`+${results.length - 5} more...`);
+        }
+
+        return strings;
+    }
+
+    getCommandCam(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandCam = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxCam')}`;
+        const commandCamEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxCam')}`;
+
+        let monumentName = null;
+        if (command.toLowerCase() === commandCam || command.toLowerCase() === commandCamEn) {
+            /* No argument — list all monuments */
+            const monuments = Object.keys(Client.client.cctv.cctvs);
+            if (monuments.length === 0) {
+                return Client.client.intlGet(this.guildId, 'camUsage');
+            }
+            return Client.client.intlGet(this.guildId, 'camMonuments', {
+                list: monuments.join(', ')
+            });
+        }
+
+        if (command.toLowerCase().startsWith(`${commandCam} `)) {
+            monumentName = command.slice(`${commandCam} `.length).trim();
+        }
+        else if (command.toLowerCase().startsWith(`${commandCamEn} `)) {
+            monumentName = command.slice(`${commandCamEn} `.length).trim();
+        }
+
+        if (!monumentName) return null;
+
+        /* Search for closest matching monument name */
+        const allMonuments = Object.keys(Client.client.cctv.cctvs);
+        const searchLower = monumentName.toLowerCase();
+        const found = allMonuments.find(m => m.toLowerCase().includes(searchLower));
+
+        if (!found) {
+            return Client.client.intlGet(this.guildId, 'camNotFound', { name: monumentName });
+        }
+
+        const codes = Client.client.cctv.getCodes(found);
+        const dynamic = Client.client.cctv.isDynamic(found);
+
+        let str = `${found}: ${codes.join(', ')}`;
+        if (dynamic) {
+            str += ` (${Client.client.intlGet(this.guildId, 'camDynamic')})`;
+        }
+
+        return str;
+    }
+
+    getCommandTc() {
+        const instance = Client.client.getInstance(this.guildId);
+        const strings = [];
+
+        for (const [id, value] of Object.entries(instance.serverList[this.serverId].storageMonitors)) {
+            if (value.type !== 'toolCupboard') continue;
+
+            let status = '';
+            if (value.decaying) {
+                status = Client.client.intlGet(this.guildId, 'tcDecaying');
+            }
+            else {
+                status = Client.client.intlGet(this.guildId, 'tcUpkeepOk');
+            }
+
+            /* Check protection time from runtime cache */
+            const cached = this.storageMonitors[id];
+            if (cached && cached.hasProtection && cached.expiry) {
+                const now = Math.floor(Date.now() / 1000);
+                const remaining = cached.expiry - now;
+                if (remaining > 0) {
+                    const protTime = Timer.secondsToFullScale(remaining);
+                    status += ` | ${Client.client.intlGet(this.guildId, 'tcProtection', {
+                        time: protTime
+                    })}`;
+                }
+            }
+
+            if (value.upkeep) {
+                status += ` | ${Client.client.intlGet(this.guildId, 'commandSyntaxUpkeep')}: ${value.upkeep}`;
+            }
+
+            strings.push(`${value.name} [${id}]: ${status}`);
+        }
+
+        if (strings.length === 0) {
+            return Client.client.intlGet(this.guildId, 'noTcFound');
+        }
+
+        return strings;
     }
 
     async getCommandDeath(command, callerSteamId) {
@@ -1684,6 +1987,160 @@ class RustPlus extends RustPlusLib {
         return null;
     }
 
+    async getCommandTracker(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandTracker = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxTracker')}`;
+        const commandTrackerEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxTracker')}`;
+        const commandCreate = Client.client.intlGet(this.guildId, 'commandSyntaxCreate');
+        const commandCreateEn = Client.client.intlGet('en', 'commandSyntaxCreate');
+        const commandAdd = Client.client.intlGet(this.guildId, 'commandSyntaxAdd');
+        const commandAddEn = Client.client.intlGet('en', 'commandSyntaxAdd');
+
+        if (command.toLowerCase().startsWith(`${commandTracker} `)) {
+            command = command.slice(`${commandTracker} `.length).trim();
+        }
+        else {
+            command = command.slice(`${commandTrackerEn} `.length).trim();
+        }
+
+        const args = command.split(/\s+/);
+        const subcommand = args[0] ? args[0].toLowerCase() : '';
+
+        if (subcommand === commandCreate.toLowerCase() || subcommand === commandCreateEn.toLowerCase()) {
+            if (args.length < 3) {
+                return Client.client.intlGet(this.guildId, 'trackerUsage');
+            }
+
+            const name = args[1];
+            const gridString = args[2].toUpperCase();
+
+            if (!this.info || !this.info.mapSize) return null;
+
+            const bounds = Map.getGridCellBounds(gridString, this.info.mapSize);
+            if (!bounds) {
+                return Client.client.intlGet(this.guildId, 'trackerInvalidGrid', { grid: gridString });
+            }
+
+            const instance = Client.client.getInstance(this.guildId);
+            const serverId = this.serverId;
+            const server = instance.serverList[serverId];
+            if (!server) return null;
+
+            const trackerId = Client.client.findAvailableTrackerId(this.guildId);
+
+            /* Crop the grid cell from the map */
+            let gridImage = null;
+            if (this.map) {
+                const savePath = Path.join(__dirname, '..', '..',
+                    `maps/${this.guildId}_tracker_${trackerId}.png`);
+                try {
+                    gridImage = await this.map.cropGridCell(gridString, savePath);
+                }
+                catch (e) {
+                    this.log(Client.client.intlGet(null, 'warningCap'),
+                        `Failed to crop grid cell: ${e.message}`);
+                }
+            }
+
+            instance.trackers[trackerId] = {
+                name: name,
+                serverId: serverId,
+                battlemetricsId: server.battlemetricsId,
+                title: server.title,
+                img: server.img,
+                clanTag: '',
+                everyone: false,
+                inGame: true,
+                players: [],
+                messageId: null,
+                gridLocation: gridString,
+                gridImage: gridImage
+            };
+            Client.client.setInstance(this.guildId, instance);
+
+            await DiscordMessages.sendTrackerMessage(this.guildId, trackerId);
+
+            return Client.client.intlGet(this.guildId, 'trackerCreated', { trackerId: trackerId });
+        }
+
+        if (subcommand === commandAdd.toLowerCase() || subcommand === commandAddEn.toLowerCase()) {
+            if (args.length < 3) {
+                return Client.client.intlGet(this.guildId, 'trackerAddUsage');
+            }
+
+            const trackerName = args[1];
+            const steamId = args[2];
+
+            if (steamId.length !== Constants.STEAMID64_LENGTH || !/^\d+$/.test(steamId)) {
+                return Client.client.intlGet(this.guildId, 'trackerAddInvalidSteamId');
+            }
+
+            const instance = Client.client.getInstance(this.guildId);
+
+            /* Find tracker by name (case-insensitive) or by ID */
+            let trackerId = null;
+            for (const [id, tracker] of Object.entries(instance.trackers)) {
+                if (tracker.name.toLowerCase() === trackerName.toLowerCase() || id === trackerName) {
+                    trackerId = id;
+                    break;
+                }
+            }
+
+            if (!trackerId) {
+                return Client.client.intlGet(this.guildId, 'trackerIdNotFound', { trackerId: trackerName });
+            }
+
+            const tracker = instance.trackers[trackerId];
+
+            /* Check if player already in tracker */
+            if (tracker.players.some(e => e.steamId === steamId)) {
+                return Client.client.intlGet(this.guildId, 'trackerAddAlreadyExists', { steamId: steamId });
+            }
+
+            /* Resolve player name from Steam */
+            let playerName = await Scrape.scrapeSteamProfileName(Client.client, steamId);
+            if (!playerName) playerName = steamId;
+
+            if (tracker.clanTag !== '') {
+                playerName = `${tracker.clanTag} ${playerName}`;
+            }
+
+            /* Try to resolve BM playerId */
+            let playerId = null;
+            const bmInstance = Client.client.battlemetricsInstances[tracker.battlemetricsId];
+            if (bmInstance) {
+                const nameLower = playerName.toLowerCase();
+                playerId = Object.keys(bmInstance.players)
+                    .find(e => bmInstance.players[e]['name'] === playerName);
+                if (!playerId) {
+                    playerId = Object.keys(bmInstance.players)
+                        .find(e => bmInstance.players[e]['name'].toLowerCase() === nameLower);
+                }
+                if (!playerId) playerId = null;
+            }
+
+            tracker.players.push({
+                name: playerName,
+                steamId: steamId,
+                playerId: playerId
+            });
+            Client.client.setInstance(this.guildId, instance);
+
+            /* Trigger raid analysis for the newly added player (async, non-blocking) */
+            BattlemetricsHandler.refreshRaidAnalysis(Client.client, this.guildId, trackerId)
+                .catch(() => { /* Silently ignore analysis errors on add */ });
+
+            await DiscordMessages.sendTrackerMessage(this.guildId, trackerId);
+
+            return Client.client.intlGet(this.guildId, 'trackerAddSuccess', {
+                name: playerName,
+                tracker: tracker.name
+            });
+        }
+
+        return Client.client.intlGet(this.guildId, 'trackerUsage');
+    }
+
     getCommandMarket(command) {
         const instance = Client.client.getInstance(this.guildId);
         const prefix = this.generalSettings.prefix;
@@ -1853,11 +2310,55 @@ class RustPlus extends RustPlusLib {
         }
     }
 
-    getCommandMute() {
+    getCommandMute(command) {
         const instance = Client.client.getInstance(this.guildId);
+        const prefix = this.generalSettings.prefix;
+
+        /* Clear any existing auto-unmute timeout */
+        if (this.muteUnmuteTimeout) {
+            clearTimeout(this.muteUnmuteTimeout);
+            this.muteUnmuteTimeout = null;
+        }
+
         instance.generalSettings.muteInGameBotMessages = true;
         this.generalSettings.muteInGameBotMessages = true;
         Client.client.setInstance(this.guildId, instance);
+
+        /* Check if a time parameter was provided */
+        if (command) {
+            const commandMute = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxMute')}`;
+            const commandMuteEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxMute')}`;
+            const commandSilent = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxSilent')}`;
+            const commandSilentEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxSilent')}`;
+
+            let timeStr = null;
+            const lowerCmd = command.toLowerCase();
+            if (lowerCmd.startsWith(`${commandMute} `)) {
+                timeStr = command.slice(`${commandMute} `.length).trim();
+            } else if (lowerCmd.startsWith(`${commandMuteEn} `)) {
+                timeStr = command.slice(`${commandMuteEn} `.length).trim();
+            } else if (lowerCmd.startsWith(`${commandSilent} `)) {
+                timeStr = command.slice(`${commandSilent} `.length).trim();
+            } else if (lowerCmd.startsWith(`${commandSilentEn} `)) {
+                timeStr = command.slice(`${commandSilentEn} `.length).trim();
+            }
+
+            if (timeStr) {
+                const totalSeconds = Timer.getSecondsFromStringTime(timeStr);
+                if (totalSeconds !== null && totalSeconds > 0) {
+                    const timeFormatted = Timer.secondsToFullScale(totalSeconds);
+                    this.muteUnmuteTimeout = setTimeout(() => {
+                        this.getCommandUnmute();
+                        this.sendInGameMessage(
+                            Client.client.intlGet(this.guildId, 'inGameBotMessagesUnmuted'));
+                    }, totalSeconds * 1000);
+
+                    return Client.client.intlGet(this.guildId, 'inGameBotMessagesMutedTime', {
+                        time: timeFormatted
+                    });
+                }
+            }
+        }
 
         return Client.client.intlGet(this.guildId, 'inGameBotMessagesMuted');
     }
@@ -2424,22 +2925,846 @@ class RustPlus extends RustPlusLib {
         return string !== '' ? `${string.slice(0, -2)}.` : null;
     }
 
+    async getCommandLocate(command, callerSteamId) {
+        const prefix = this.generalSettings.prefix;
+        const commandLocate = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxLocate')}`;
+        const commandLocateEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxLocate')}`;
+        const commandLoc = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxLoc')}`;
+        const commandLocEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxLoc')}`;
+
+        let name = null;
+        if (command.toLowerCase().startsWith(`${commandLocate} `)) {
+            name = command.slice(`${commandLocate} `.length).trim();
+        }
+        else if (command.toLowerCase().startsWith(`${commandLocateEn} `)) {
+            name = command.slice(`${commandLocateEn} `.length).trim();
+        }
+        else if (command.toLowerCase().startsWith(`${commandLoc} `)) {
+            name = command.slice(`${commandLoc} `.length).trim();
+        }
+        else if (command.toLowerCase().startsWith(`${commandLocEn} `)) {
+            name = command.slice(`${commandLocEn} `.length).trim();
+        }
+
+        if (name === null) return null;
+
+        const teamInfo = await this.getTeamInfoAsync();
+        if (!(await this.isResponseValid(teamInfo))) return null;
+        TeamHandler.handler(this, Client.client, teamInfo.teamInfo);
+        this.team.updateTeam(teamInfo.teamInfo);
+
+        for (const player of this.team.players) {
+            if (player.name.toLowerCase().includes(name.toLowerCase())) {
+                return Client.client.intlGet(this.guildId, 'locatePlayer', {
+                    name: player.name,
+                    location: player.pos.string
+                });
+            }
+        }
+
+        return Client.client.intlGet(this.guildId, 'couldNotIdentifyMember', { name: name });
+    }
+
+    async getCommandNearby(callerSteamId) {
+        const teamInfo = await this.getTeamInfoAsync();
+        if (!(await this.isResponseValid(teamInfo))) return null;
+        TeamHandler.handler(this, Client.client, teamInfo.teamInfo);
+        this.team.updateTeam(teamInfo.teamInfo);
+
+        const caller = this.team.getPlayer(callerSteamId);
+        let players = [...this.team.players].filter(e => e.steamId !== callerSteamId && e.isAlive === true);
+
+        if (players.length === 0) {
+            return Client.client.intlGet(this.guildId, 'noNearbyPlayers');
+        }
+
+        const closest = players.reduce(function (prev, curr) {
+            if (Map.getDistance(prev.x, prev.y, caller.x, caller.y) <
+                Map.getDistance(curr.x, curr.y, caller.x, caller.y)) {
+                return prev;
+            }
+            else {
+                return curr;
+            }
+        });
+
+        const distance = Math.floor(Map.getDistance(closest.x, closest.y, caller.x, caller.y));
+        return Client.client.intlGet(this.guildId, 'nearbyPlayer', {
+            name: closest.name,
+            distance: distance,
+            location: closest.pos.location
+        });
+    }
+
+    async getCommandTeammate(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandTeammate = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxTeammate')}`;
+        const commandTeammateEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxTeammate')}`;
+
+        let name = null;
+        if (command.toLowerCase().startsWith(`${commandTeammate} `)) {
+            name = command.slice(`${commandTeammate} `.length).trim();
+        }
+        else if (command.toLowerCase().startsWith(`${commandTeammateEn} `)) {
+            name = command.slice(`${commandTeammateEn} `.length).trim();
+        }
+
+        if (name === null) return null;
+
+        const teamInfo = await this.getTeamInfoAsync();
+        if (!(await this.isResponseValid(teamInfo))) return null;
+        TeamHandler.handler(this, Client.client, teamInfo.teamInfo);
+        this.team.updateTeam(teamInfo.teamInfo);
+
+        for (const player of this.team.players) {
+            if (player.name.toLowerCase().includes(name.toLowerCase())) {
+                let status = '';
+                if (!player.isAlive) {
+                    status = Client.client.intlGet(this.guildId, 'teammateStatusDead');
+                }
+                else if (!player.isOnline) {
+                    status = Client.client.intlGet(this.guildId, 'teammateStatusOffline');
+                }
+                else if (player.getAfkSeconds() >= Constants.AFK_TIME_SECONDS) {
+                    status = Client.client.intlGet(this.guildId, 'teammateStatusAliveAfk', {
+                        time: player.getAfkTime('dhs')
+                    });
+                }
+                else {
+                    status = Client.client.intlGet(this.guildId, 'teammateStatusOnline', {
+                        time: player.getAliveTime()
+                    });
+                }
+
+                return Client.client.intlGet(this.guildId, 'teammateStatus', {
+                    name: player.name,
+                    status: status,
+                    location: player.pos.string
+                });
+            }
+        }
+
+        return Client.client.intlGet(this.guildId, 'couldNotIdentifyMember', { name: name });
+    }
+
+    async getCommandTeamLeader() {
+        const teamInfo = await this.getTeamInfoAsync();
+        if (!(await this.isResponseValid(teamInfo))) return null;
+        TeamHandler.handler(this, Client.client, teamInfo.teamInfo);
+        this.team.updateTeam(teamInfo.teamInfo);
+
+        for (const player of this.team.players) {
+            if (player.steamId === this.team.leaderSteamId) {
+                return Client.client.intlGet(this.guildId, 'teamLeaderLocation', {
+                    name: player.name,
+                    location: player.pos.string
+                });
+            }
+        }
+
+        return Client.client.intlGet(this.guildId, 'teamLeaderNotFound');
+    }
+
+    async getCommandPing(command, callerSteamId) {
+        const prefix = this.generalSettings.prefix;
+        const commandPing = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxPing')}`;
+        const commandPingEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxPing')}`;
+
+        /* Check for !ping stop */
+        const lowerCmd = command.toLowerCase();
+        if (lowerCmd === `${commandPing} stop` || lowerCmd === `${commandPingEn} stop` ||
+            lowerCmd === `${commandPing} parar` || lowerCmd === `${commandPingEn} parar`) {
+            this.stopPing();
+            return Client.client.intlGet(this.guildId, 'pingStopped');
+        }
+
+        /* Get caller info */
+        const teamInfo = await this.getTeamInfoAsync();
+        if (!(await this.isResponseValid(teamInfo))) return null;
+        TeamHandler.handler(this, Client.client, teamInfo.teamInfo);
+        this.team.updateTeam(teamInfo.teamInfo);
+
+        const caller = this.team.getPlayer(callerSteamId);
+        if (!caller) return null;
+
+        /* Check for time argument: !ping [time] */
+        let timeStr = null;
+        if (lowerCmd.startsWith(`${commandPing} `)) {
+            timeStr = command.slice(`${commandPing} `.length).trim();
+        } else if (lowerCmd.startsWith(`${commandPingEn} `)) {
+            timeStr = command.slice(`${commandPingEn} `.length).trim();
+        }
+
+        if (timeStr) {
+            const totalSeconds = Timer.getSecondsFromStringTime(timeStr);
+            if (totalSeconds !== null && totalSeconds > 0) {
+                /* If already pinging, notify */
+                if (this.pingInterval) {
+                    return Client.client.intlGet(this.guildId, 'pingAlreadyActive');
+                }
+
+                const intervalSec = 30;
+                const timeFormatted = Timer.secondsToFullScale(totalSeconds);
+                const self = this;
+
+                /* Start periodic ping */
+                this.pingInterval = setInterval(async () => {
+                    const info = await self.getTeamInfoAsync();
+                    if (!(await self.isResponseValid(info))) return;
+                    TeamHandler.handler(self, Client.client, info.teamInfo);
+                    self.team.updateTeam(info.teamInfo);
+
+                    const player = self.team.getPlayer(callerSteamId);
+                    if (!player) return;
+
+                    self.sendInGameMessage(Client.client.intlGet(self.guildId, 'pingLocation', {
+                        name: player.name,
+                        location: player.pos.string
+                    }));
+                }, intervalSec * 1000);
+
+                /* Auto-stop after duration */
+                this.pingTimeout = setTimeout(() => {
+                    self.stopPing();
+                    self.sendInGameMessage(Client.client.intlGet(self.guildId, 'pingStopped'));
+                }, totalSeconds * 1000);
+
+                return Client.client.intlGet(this.guildId, 'pingStarted', {
+                    name: caller.name,
+                    interval: intervalSec,
+                    time: timeFormatted
+                });
+            }
+        }
+
+        /* One-shot ping: just show current location */
+        return Client.client.intlGet(this.guildId, 'pingLocation', {
+            name: caller.name,
+            location: caller.pos.string
+        });
+    }
+
+    stopPing() {
+        if (this.pingInterval) {
+            clearInterval(this.pingInterval);
+            this.pingInterval = null;
+        }
+        if (this.pingTimeout) {
+            clearTimeout(this.pingTimeout);
+            this.pingTimeout = null;
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  !distance <A> <B>  — Euclidean distance between two points        */
+    /*  Points can be player names or monument names. If only one arg is  */
+    /*  given, the caller's own position is used as the second point.     */
+    /* ------------------------------------------------------------------ */
+    async getCommandDistance(command, callerSteamId) {
+        const prefix = this.generalSettings.prefix;
+        const cmdDistance = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxDistance')}`;
+        const cmdDistanceEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxDistance')}`;
+        const cmdDist = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxDist')}`;
+        const cmdDistEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxDist')}`;
+
+        let args = null;
+        for (const cmd of [cmdDistance, cmdDistanceEn, cmdDist, cmdDistEn]) {
+            if (command.toLowerCase().startsWith(`${cmd} `)) {
+                args = command.slice(`${cmd} `.length).trim();
+                break;
+            }
+        }
+        if (!args) {
+            return Client.client.intlGet(this.guildId, 'distanceUsage');
+        }
+
+        const teamInfo = await this.getTeamInfoAsync();
+        if (!(await this.isResponseValid(teamInfo))) return null;
+        TeamHandler.handler(this, Client.client, teamInfo.teamInfo);
+        this.team.updateTeam(teamInfo.teamInfo);
+
+        const mapSize = this.info.mapSize;
+
+        /* Helper: resolve a name to {x, y, label} from players or monuments */
+        const resolve = (name) => {
+            const lower = name.toLowerCase();
+            /* Try players first */
+            for (const p of this.team.players) {
+                if (p.name.toLowerCase().includes(lower)) {
+                    return { x: p.x, y: p.y, label: p.name };
+                }
+            }
+            /* Try monuments */
+            if (this.map && this.map.monuments) {
+                for (const mon of this.map.monuments) {
+                    const info = this.map.monumentInfo[mon.token];
+                    if (info && info.clean && info.clean.toLowerCase().includes(lower)) {
+                        return { x: mon.x, y: mon.y, label: info.clean };
+                    }
+                }
+            }
+            return null;
+        };
+
+        /* Split on " to ", otherwise treat each whitespace token as separate */
+        let parts;
+        if (args.toLowerCase().includes(' to ')) {
+            parts = args.split(/\s+to\s+/i).map(s => s.trim()).filter(Boolean);
+        } else {
+            parts = args.split(/\s+/);
+        }
+
+        let pointA, pointB;
+        if (parts.length >= 2) {
+            /* Try to resolve the full string as two halves split by "to" first */
+            if (args.toLowerCase().includes(' to ')) {
+                pointA = resolve(parts[0]);
+                pointB = resolve(parts[1]);
+            } else {
+                /* Try concatenating: first try first token, then rest */
+                pointA = resolve(parts[0]);
+                pointB = resolve(parts.slice(1).join(' '));
+                /* If second didn't resolve, try first two tokens as A, rest as B */
+                if (!pointB && parts.length >= 3) {
+                    pointA = resolve(parts.slice(0, 2).join(' '));
+                    pointB = resolve(parts.slice(2).join(' '));
+                }
+            }
+        } else if (parts.length === 1) {
+            /* Single arg: distance from caller to target */
+            pointB = resolve(parts[0]);
+            const caller = this.team.players.find(p => p.steamId === callerSteamId);
+            if (caller) {
+                pointA = { x: caller.x, y: caller.y, label: caller.name };
+            }
+        }
+
+        if (!pointA || !pointB) {
+            return Client.client.intlGet(this.guildId, 'distanceUsage');
+        }
+
+        const dist = Math.round(Map.getDistance(pointA.x, pointA.y, pointB.x, pointB.y));
+        return Client.client.intlGet(this.guildId, 'distanceBetween', {
+            nameA: pointA.label,
+            nameB: pointB.label,
+            distance: dist.toString()
+        });
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  !monument <name>  — Find a monument's grid location               */
+    /*  No args = list all monuments on the map.                          */
+    /* ------------------------------------------------------------------ */
+    async getCommandMonument(command) {
+        const prefix = this.generalSettings.prefix;
+        const cmdMon = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxMonument')}`;
+        const cmdMonEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxMonument')}`;
+        const cmdMonShort = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxMon')}`;
+        const cmdMonShortEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxMon')}`;
+
+        let name = null;
+        for (const cmd of [cmdMon, cmdMonEn, cmdMonShort, cmdMonShortEn]) {
+            if (command.toLowerCase().startsWith(`${cmd} `)) {
+                name = command.slice(`${cmd} `.length).trim();
+                break;
+            }
+            if (command.toLowerCase() === cmd) {
+                name = '';
+                break;
+            }
+        }
+        if (name === null) return null;
+
+        if (!this.map || !this.map.monuments || this.map.monuments.length === 0) {
+            return Client.client.intlGet(this.guildId, 'monumentNotFound', { name: name || '?' });
+        }
+
+        const mapSize = this.info.mapSize;
+
+        /* No argument: list all monuments */
+        if (name === '') {
+            const names = [];
+            for (const mon of this.map.monuments) {
+                const info = this.map.monumentInfo[mon.token];
+                if (info && info.clean) {
+                    const pos = Map.getPos(mon.x, mon.y, mapSize, this);
+                    names.push(`${info.clean} [${pos.location}]`);
+                }
+            }
+            if (names.length === 0) {
+                return Client.client.intlGet(this.guildId, 'monumentNotFound', { name: '?' });
+            }
+            return Client.client.intlGet(this.guildId, 'monumentList', { list: names.join(', ') });
+        }
+
+        /* Search by partial name */
+        const lower = name.toLowerCase();
+        const matches = [];
+        for (const mon of this.map.monuments) {
+            const info = this.map.monumentInfo[mon.token];
+            if (info && info.clean && info.clean.toLowerCase().includes(lower)) {
+                const pos = Map.getPos(mon.x, mon.y, mapSize, this);
+                matches.push(Client.client.intlGet(this.guildId, 'monumentLocation', {
+                    name: info.clean,
+                    location: pos.string
+                }));
+            }
+        }
+
+        if (matches.length === 0) {
+            return Client.client.intlGet(this.guildId, 'monumentNotFound', { name: name });
+        }
+        return matches.join(' ');
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  !alert <player> — Toggle connect/disconnect alerts for a player   */
+    /*  !alert list — Show active alerts                                  */
+    /*  !alert clear — Remove all alerts                                  */
+    /* ------------------------------------------------------------------ */
+    async getCommandAlert(command) {
+        const prefix = this.generalSettings.prefix;
+        const cmdAlert = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxAlert')}`;
+        const cmdAlertEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxAlert')}`;
+
+        let args = null;
+        for (const cmd of [cmdAlert, cmdAlertEn]) {
+            if (command.toLowerCase().startsWith(`${cmd} `)) {
+                args = command.slice(`${cmd} `.length).trim();
+                break;
+            }
+            if (command.toLowerCase() === cmd) {
+                args = '';
+                break;
+            }
+        }
+        if (args === null) return null;
+
+        /* No args: show usage */
+        if (args === '') {
+            return Client.client.intlGet(this.guildId, 'alertUsage');
+        }
+
+        const lower = args.toLowerCase();
+
+        /* !alert list */
+        if (lower === 'list') {
+            if (this.alertList.length === 0) {
+                return Client.client.intlGet(this.guildId, 'alertNone');
+            }
+            return Client.client.intlGet(this.guildId, 'alertList', {
+                list: this.alertList.join(', ')
+            });
+        }
+
+        /* !alert clear */
+        if (lower === 'clear') {
+            this.alertList = [];
+            return Client.client.intlGet(this.guildId, 'alertCleared');
+        }
+
+        /* Toggle: if name already exists, remove it; otherwise add it */
+        const idx = this.alertList.findIndex(n => n.toLowerCase() === lower);
+        if (idx !== -1) {
+            const removed = this.alertList.splice(idx, 1)[0];
+            return Client.client.intlGet(this.guildId, 'alertRemoved', { name: removed });
+        }
+
+        this.alertList.push(args);
+        return Client.client.intlGet(this.guildId, 'alertSet', { name: args });
+    }
+
+    /* Called from teamHandler when a player connects or disconnects */
+    checkAlerts(playerName, isOnline) {
+        if (this.alertList.length === 0) return;
+        const lower = playerName.toLowerCase();
+        for (const alertName of this.alertList) {
+            if (lower.includes(alertName.toLowerCase()) || alertName.toLowerCase().includes(lower)) {
+                const key = isOnline ? 'alertPlayerConnected' : 'alertPlayerDisconnected';
+                const msg = Client.client.intlGet(this.guildId, key, { name: playerName });
+                this.sendInGameMessage(msg);
+                break;
+            }
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  !watch <grid> [radius] [name]  — Watch a map zone for players     */
+    /*  !watch list — Show active watches                                 */
+    /*  !watch clear — Remove all watches                                 */
+    /*  !watch remove <name> — Remove a specific watch                    */
+    /* ------------------------------------------------------------------ */
+    async getCommandWatch(command) {
+        const prefix = this.generalSettings.prefix;
+        const cmdWatch = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxWatch')}`;
+        const cmdWatchEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxWatch')}`;
+
+        let args = null;
+        for (const cmd of [cmdWatch, cmdWatchEn]) {
+            if (command.toLowerCase().startsWith(`${cmd} `)) {
+                args = command.slice(`${cmd} `.length).trim();
+                break;
+            }
+            if (command.toLowerCase() === cmd) {
+                args = '';
+                break;
+            }
+        }
+        if (args === null) return null;
+
+        if (args === '') {
+            return Client.client.intlGet(this.guildId, 'watchUsage');
+        }
+
+        const lower = args.toLowerCase();
+
+        /* !watch list */
+        if (lower === 'list') {
+            if (this.watchZones.length === 0) {
+                return Client.client.intlGet(this.guildId, 'watchNone');
+            }
+            const items = this.watchZones.map(w => `${w.name} [${w.grid}] r=${w.radius}m`);
+            return Client.client.intlGet(this.guildId, 'watchList', { list: items.join(', ') });
+        }
+
+        /* !watch clear */
+        if (lower === 'clear') {
+            this.watchZones = [];
+            return Client.client.intlGet(this.guildId, 'watchCleared');
+        }
+
+        /* !watch remove <name> */
+        if (lower.startsWith('remove ')) {
+            const removeName = args.slice('remove '.length).trim().toLowerCase();
+            const idx = this.watchZones.findIndex(w => w.name.toLowerCase() === removeName);
+            if (idx !== -1) {
+                const removed = this.watchZones.splice(idx, 1)[0];
+                return Client.client.intlGet(this.guildId, 'watchRemoved', { name: removed.name });
+            }
+            return Client.client.intlGet(this.guildId, 'watchNone');
+        }
+
+        /* !watch <grid> [radius] [name] — add new watch zone */
+        const tokens = args.split(/\s+/);
+        const grid = tokens[0].toUpperCase();
+        const radius = tokens.length >= 2 && !isNaN(tokens[1]) ? parseInt(tokens[1]) : 1;
+        const watchName = tokens.length >= 3 ? tokens.slice(2).join(' ') : grid;
+
+        /* Convert grid label (e.g. "G5") to approximate map coordinates */
+        const mapSize = this.info.mapSize;
+        const gridDiam = Map.gridDiameter;  /* 146.25 */
+        const correctedMapSize = mapSize - (mapSize % gridDiam) + gridDiam;
+
+        /* Parse letter(s) for X */
+        const letterMatch = grid.match(/^([A-Z]+)/);
+        const numberMatch = grid.match(/(\d+)$/);
+        if (!letterMatch || !numberMatch) {
+            return Client.client.intlGet(this.guildId, 'watchUsage');
+        }
+
+        const letters = letterMatch[1];
+        let colIndex = 0;
+        for (let i = 0; i < letters.length; i++) {
+            colIndex = colIndex * 26 + (letters.charCodeAt(i) - 64);
+        }
+        colIndex -= 1; /* 0-based */
+        const rowIndex = parseInt(numberMatch[1]) - 1; /* 0-based */
+        const numberOfGrids = Math.floor(correctedMapSize / gridDiam);
+
+        if (colIndex < 0 || colIndex >= numberOfGrids || rowIndex < 0 || rowIndex >= numberOfGrids) {
+            return Client.client.intlGet(this.guildId, 'watchUsage');
+        }
+
+        const centerX = (colIndex + 0.5) * gridDiam;
+        const centerY = (rowIndex + 0.5) * gridDiam;
+        const watchRadius = radius * gridDiam; /* radius in grid-cells → map units */
+
+        this.watchZones.push({
+            name: watchName,
+            grid: grid,
+            x: centerX,
+            y: centerY,
+            radius: watchRadius,
+            alerted: new Set()  /* steamIds already alerted, reset when they leave */
+        });
+
+        return Client.client.intlGet(this.guildId, 'watchSet', {
+            location: grid,
+            radius: Math.round(watchRadius).toString(),
+            name: watchName
+        });
+    }
+
+    /* Called from teamHandler after team update to check watch zones */
+    checkWatchZones() {
+        if (this.watchZones.length === 0) return;
+        if (!this.team || !this.team.players) return;
+
+        /* Gather team steamIds to exclude own team */
+        const teamSteamIds = new Set(this.team.players.map(p => p.steamId));
+
+        /* We check team members (online & alive) positions against watch zones.
+           For now we watch ALL team players since we can't see non-team players'
+           exact positions through the Rust+ API. */
+        for (const player of this.team.players) {
+            if (!player.isOnline || !player.isAlive) continue;
+
+            for (const zone of this.watchZones) {
+                const dist = Map.getDistance(player.x, player.y, zone.x, zone.y);
+                if (dist <= zone.radius) {
+                    if (!zone.alerted.has(player.steamId)) {
+                        zone.alerted.add(player.steamId);
+                        const pos = Map.getPos(player.x, player.y, this.info.mapSize, this);
+                        const msg = Client.client.intlGet(this.guildId, 'watchAlert', {
+                            name: zone.name,
+                            player: player.name,
+                            location: pos.string
+                        });
+                        this.sendInGameMessage(msg);
+                    }
+                } else {
+                    /* Player left the zone, reset so we alert again on re-entry */
+                    zone.alerted.delete(player.steamId);
+                }
+            }
+        }
+    }
+
+    getRealSecondsUntilGameTime(targetGameTime) {
+        let gameHoursLeft = targetGameTime - this.time.time;
+        if (gameHoursLeft <= 0) gameHoursLeft += 24;
+        return (gameHoursLeft / 24) * this.time.dayLengthMinutes * 60;
+    }
+
     getCommandTime(isInfoChannel = false) {
-        const time = Timer.convertDecimalToHoursMinutes(this.time.time);
+        const timeStr = Timer.convertDecimalToHoursMinutes(this.time.time);
         if (isInfoChannel) {
-            return [time, this.time.getTimeTillDayOrNight('s')];
+            return [timeStr, this.time.getTimeTillDayOrNight('s')];
+        }
+
+        const sunriseStr = Timer.convertDecimalToHoursMinutes(this.time.sunrise);
+        const sunsetStr = Timer.convertDecimalToHoursMinutes(this.time.sunset);
+        const currentTime = Client.client.intlGet(this.guildId, 'inGameTime', { time: timeStr });
+
+        /* Time until nightfall */
+        let nightSec = this.getRealSecondsUntilGameTime(this.time.sunset);
+        if (this.time.timeTillActive && this.time.isDay()) {
+            const calibrated = this.time.getTimeTillDayOrNight();
+            if (calibrated !== null) {
+                const nightfall = Client.client.intlGet(this.guildId, 'nightfallIn', {
+                    time: calibrated, sunset: sunsetStr
+                });
+                const daySec = this.getRealSecondsUntilGameTime(this.time.sunrise);
+                let dayCalibrated = Timer.secondsToFullScale(daySec);
+                const daylight = Client.client.intlGet(this.guildId, 'daylightIn', {
+                    time: dayCalibrated, sunrise: sunriseStr
+                });
+                return `${currentTime} ${nightfall} ${daylight}`;
+            }
+        }
+        if (this.time.timeTillActive && this.time.isNight()) {
+            const calibrated = this.time.getTimeTillDayOrNight();
+            if (calibrated !== null) {
+                const daylight = Client.client.intlGet(this.guildId, 'daylightIn', {
+                    time: calibrated, sunrise: sunriseStr
+                });
+                const nightfall = Client.client.intlGet(this.guildId, 'nightfallIn', {
+                    time: Timer.secondsToFullScale(nightSec), sunset: sunsetStr
+                });
+                return `${currentTime} ${daylight} ${nightfall}`;
+            }
+        }
+
+        const nightfall = Client.client.intlGet(this.guildId, 'nightfallIn', {
+            time: Timer.secondsToFullScale(nightSec), sunset: sunsetStr
+        });
+        const daySec = this.getRealSecondsUntilGameTime(this.time.sunrise);
+        const daylight = Client.client.intlGet(this.guildId, 'daylightIn', {
+            time: Timer.secondsToFullScale(daySec), sunrise: sunriseStr
+        });
+
+        if (this.time.isDay()) {
+            return `${currentTime} ${nightfall} ${daylight}`;
+        }
+        return `${currentTime} ${daylight} ${nightfall}`;
+    }
+
+    getCommandDay() {
+        const sunriseStr = Timer.convertDecimalToHoursMinutes(this.time.sunrise);
+        const sunsetStr = Timer.convertDecimalToHoursMinutes(this.time.sunset);
+
+        if (this.time.isDay()) {
+            /* Already day — show time until nightfall */
+            let nightStr = null;
+            if (this.time.timeTillActive) {
+                nightStr = this.time.getTimeTillDayOrNight();
+            }
+            if (!nightStr) {
+                nightStr = Timer.secondsToFullScale(this.getRealSecondsUntilGameTime(this.time.sunset));
+            }
+            return Client.client.intlGet(this.guildId, 'currentlyDayNightfallIn', {
+                time: nightStr, sunset: sunsetStr
+            });
+        }
+
+        /* It's night — show time until daylight */
+        let dayStr = null;
+        if (this.time.timeTillActive) {
+            dayStr = this.time.getTimeTillDayOrNight();
+        }
+        if (!dayStr) {
+            dayStr = Timer.secondsToFullScale(this.getRealSecondsUntilGameTime(this.time.sunrise));
+        }
+        return Client.client.intlGet(this.guildId, 'currentlyNightDaylightIn', {
+            time: dayStr, sunrise: sunriseStr
+        });
+    }
+
+    getCommandNight() {
+        const sunriseStr = Timer.convertDecimalToHoursMinutes(this.time.sunrise);
+        const sunsetStr = Timer.convertDecimalToHoursMinutes(this.time.sunset);
+
+        if (this.time.isNight()) {
+            /* Already night — show time until daylight */
+            let dayStr = null;
+            if (this.time.timeTillActive) {
+                dayStr = this.time.getTimeTillDayOrNight();
+            }
+            if (!dayStr) {
+                dayStr = Timer.secondsToFullScale(this.getRealSecondsUntilGameTime(this.time.sunrise));
+            }
+            return Client.client.intlGet(this.guildId, 'currentlyNightDaylightIn', {
+                time: dayStr, sunrise: sunriseStr
+            });
+        }
+
+        /* It's day — show time until nightfall */
+        let nightStr = null;
+        if (this.time.timeTillActive) {
+            nightStr = this.time.getTimeTillDayOrNight();
+        }
+        if (!nightStr) {
+            nightStr = Timer.secondsToFullScale(this.getRealSecondsUntilGameTime(this.time.sunset));
+        }
+        return Client.client.intlGet(this.guildId, 'currentlyDayNightfallIn', {
+            time: nightStr, sunset: sunsetStr
+        });
+    }
+
+    getCommandVend(command) {
+        const prefix = this.generalSettings.prefix;
+        const commandVend = `${prefix}${Client.client.intlGet(this.guildId, 'commandSyntaxVend')}`;
+        const commandVendEn = `${prefix}${Client.client.intlGet('en', 'commandSyntaxVend')}`;
+        const commandLevel = `${Client.client.intlGet(this.guildId, 'commandSyntaxLevel')}`;
+        const commandLevelEn = `${Client.client.intlGet('en', 'commandSyntaxLevel')}`;
+        const commandBasic = `${Client.client.intlGet(this.guildId, 'commandSyntaxBasic')}`;
+        const commandBasicEn = `${Client.client.intlGet('en', 'commandSyntaxBasic')}`;
+        const commandAdvanced = `${Client.client.intlGet(this.guildId, 'commandSyntaxAdvanced')}`;
+        const commandAdvancedEn = `${Client.client.intlGet('en', 'commandSyntaxAdvanced')}`;
+
+        // Remove the command prefix
+        if (command.toLowerCase().startsWith(`${commandVend} `)) {
+            command = command.slice(`${commandVend} `.length).trim();
         }
         else {
-            const currentTime = Client.client.intlGet(this.guildId, 'inGameTime', { time: time });
-            const timeLeft = this.time.getTimeTillDayOrNight();
-
-            if (timeLeft === null) return currentTime;
-
-            const locString = this.time.isDay() ? 'timeTillNightfall' : 'timeTillDaylight';
-            const timeTilltransition = Client.client.intlGet(this.guildId, locString, { time: timeLeft });
-
-            return `${currentTime} ${timeTilltransition}`;
+            command = command.slice(`${commandVendEn} `.length).trim();
         }
+
+        const cmdLower = command.toLowerCase();
+        let filterType = null;
+        let targetId = null;
+
+        // Parse "level X" or "basic" or "advanced"
+        if (cmdLower.startsWith(`${commandLevel} `) || cmdLower.startsWith(`${commandLevelEn} `)) {
+            const parts = cmdLower.split(' ');
+            if (parts.length !== 2) {
+                return Client.client.intlGet(this.guildId, 'invalidWorkbenchLevel');
+            }
+            
+            const level = parseInt(parts[1]);
+            if (![1, 2, 3].includes(level)) {
+                return Client.client.intlGet(this.guildId, 'invalidWorkbenchLevel');
+            }
+
+            filterType = 'workbench';
+            const workbenchIds = {
+                1: "1524187186",
+                2: "-41896755",
+                3: "-1607980696"
+            };
+            targetId = workbenchIds[level];
+        }
+        else if (cmdLower === commandBasic || cmdLower === commandBasicEn) {
+            filterType = 'item';
+            targetId = "-143481979"; // Basic Blueprint Fragment
+        }
+        else if (cmdLower === commandAdvanced || cmdLower === commandAdvancedEn) {
+            filterType = 'item';
+            targetId = "-1896395719"; // Advanced Blueprint Fragment
+        }
+        else {
+            return Client.client.intlGet(this.guildId, 'invalidWorkbenchLevel');
+        }
+
+        const targetWorkbenchId = targetId;
+
+        // Collect items from vending machines
+        const results = [];
+        for (const vendingMachine of this.mapMarkers.vendingMachines) {
+            if (!vendingMachine.hasOwnProperty('sellOrders')) continue;
+
+            for (const order of vendingMachine.sellOrders) {
+                if (order.amountInStock === 0) continue;
+
+                const orderItemId = order.itemId.toString();
+                const orderCurrencyId = order.currencyId.toString();
+                
+                // Check if item exists
+                if (!Client.client.items.items.hasOwnProperty(orderItemId)) continue;
+
+                let matches = false;
+
+                if (filterType === 'workbench') {
+                    // Check if item requires this workbench level
+                    const craftData = require('../staticFiles/rustlabsCraftData.json');
+                    if (craftData.hasOwnProperty(orderItemId)) {
+                        const itemWorkbench = craftData[orderItemId].workbench;
+                        if (itemWorkbench === targetWorkbenchId) {
+                            matches = true;
+                        }
+                    }
+                }
+                else if (filterType === 'item') {
+                    // Check if selling or buying the target item (blueprint fragment)
+                    if (orderItemId === targetId || orderCurrencyId === targetId) {
+                        matches = true;
+                    }
+                }
+
+                if (!matches) continue;
+
+                // Get item and cost names
+                const itemName = Client.client.items.getName(orderItemId);
+                const costName = Client.client.items.getName(orderCurrencyId);
+                
+                const result = Client.client.intlGet(this.guildId, 'vendingItemFormat', {
+                    item: itemName,
+                    quantity: order.quantity,
+                    cost: costName,
+                    costQuantity: order.costPerItem,
+                    stock: order.amountInStock,
+                    location: vendingMachine.location.string
+                });
+                
+                results.push(result);
+            }
+        }
+
+        if (results.length === 0) {
+            return Client.client.intlGet(this.guildId, 'noVendingItemsFound');
+        }
+
+        return results;
     }
 
     getCommandTimer(command) {
@@ -2640,6 +3965,13 @@ class RustPlus extends RustPlusLib {
 
     getCommandUnmute() {
         const instance = Client.client.getInstance(this.guildId);
+
+        /* Clear any existing auto-unmute timeout */
+        if (this.muteUnmuteTimeout) {
+            clearTimeout(this.muteUnmuteTimeout);
+            this.muteUnmuteTimeout = null;
+        }
+
         instance.generalSettings.muteInGameBotMessages = false;
         this.generalSettings.muteInGameBotMessages = false;
         Client.client.setInstance(this.guildId, instance);

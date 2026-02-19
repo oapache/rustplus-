@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} since the Traveling Vendor was on the map.",
     "timeSinceWipe": "{time} önce wipe atıldı.",
     "timeTill": "Süre kaldı {event}",
-    "timeTillDaylight": "{time} sonra gündüz olacak.",
-    "timeTillNightfall": "{time} sonra gece olacak.",
     "timeTillStructureDecay": "{time} before {type} wall decay.",
     "timeUntilUnlocksAt": "{time} sonra açılacak {location}.",
     "timer": "Zamanlayıcı: {message}.",

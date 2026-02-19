@@ -62,10 +62,14 @@ async function messageBroadcast(rustplus, client, message) {
 }
 
 async function messageBroadcastTeamChanged(rustplus, client, message) {
-    TeamHandler.handler(rustplus, client, message.broadcast.teamChanged.teamInfo);
+    /* Team notifications are handled exclusively by the polling path to avoid
+       duplicate / false-reverse notifications caused by broadcast-vs-polling races.
+       Only leader changes are handled here (critical for RustPlus connection). */
     const changed = rustplus.team.isLeaderSteamIdChanged(message.broadcast.teamChanged.teamInfo);
-    rustplus.team.updateTeam(message.broadcast.teamChanged.teamInfo);
-    if (changed) rustplus.updateLeaderRustPlusLiteInstance();
+    if (changed) {
+        rustplus.team.updateTeam(message.broadcast.teamChanged.teamInfo);
+        rustplus.updateLeaderRustPlusLiteInstance();
+    }
 }
 
 async function messageBroadcastTeamMessage(rustplus, client, message) {

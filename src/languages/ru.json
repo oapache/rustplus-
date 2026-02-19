@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} прошло с появления Странствующего Торговца на карте.",
     "timeSinceWipe": "С последнего вайпа прошло {time}.",
     "timeTill": "Время до {event}",
-    "timeTillDaylight": "Через {time} будет рассвет.",
-    "timeTillNightfall": "Через {time} будет закат.",
     "timeTillStructureDecay": "{time} до распада стены {type}.",
     "timeUntilUnlocksAt": "Ящик откроется через {time} на {location}.",
     "timer": "Таймер: {message}.",

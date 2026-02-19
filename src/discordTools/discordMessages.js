@@ -82,6 +82,23 @@ module.exports = {
             components: DiscordButtons.getTrackerButtons(guildId, trackerId)
         }
 
+        const Fs = require('fs');
+
+        /* Attach composite image (grid + heatmap), or grid-only, or heatmap-only */
+        if (tracker.compositeImage && Fs.existsSync(tracker.compositeImage)) {
+            content.files = [
+                new Discord.AttachmentBuilder(tracker.compositeImage, {
+                    name: `tracker_composite_${trackerId}.png`
+                })
+            ];
+        } else if (tracker.gridImage && Fs.existsSync(tracker.gridImage)) {
+            content.files = [
+                new Discord.AttachmentBuilder(tracker.gridImage, {
+                    name: `tracker_grid_${trackerId}.png`
+                })
+            ];
+        }
+
         const message = await module.exports.sendMessage(guildId, content, tracker.messageId,
             instance.channelId.trackers, interaction);
 

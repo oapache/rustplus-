@@ -712,8 +712,6 @@
     "timeSinceTravelingVendorWasOnMap": "{time} since the Traveling Vendor was on the map.",
     "timeSinceWipe": "초기화 후 {time} 지났습니다.",
     "timeTill": "{event}:남은시간",
-    "timeTillDaylight": "해가 뜨기 전까지 {time} 남았습니다.",
-    "timeTillNightfall": "해가 지기 전까지 {time} 남았습니다.",
     "timeTillStructureDecay": "{time} before {type} wall decay.",
     "timeUntilUnlocksAt": "{location}에서 잠금 해제될 때까지 {time} 남았습니다.",
     "timer": "타이머: {message}",

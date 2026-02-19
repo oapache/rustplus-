@@ -48,6 +48,7 @@ class MapMarkers {
         this._genericRadiuses = [];
         this._patrolHelicopters = [];
         this._travelingVendors = [];
+        this._crates = [];
 
         /* Timers */
         this.cargoShipEgressTimers = new Object();
@@ -67,6 +68,27 @@ class MapMarkers {
 
         /* Event location */
         this.patrolHelicopterDestroyedLocation = null;
+
+        /* Monument tokens where CH-47 can drop a locked crate */
+        this.validCrateMonuments = [
+            'airfield_display_name',
+            'dome_monument_name',
+            'water_treatment_plant_display_name',
+            'power_plant_display_name',
+            'train_yard_display_name',
+            'launchsite',
+            'junkyard_display_name',
+            'satellite_dish_display_name',
+            'sewer_display_name',
+            'excavator',
+            'military_tunnels_display_name',
+            'arctic_base_a',
+            'missile_silo_monument',
+            'harbor_display_name',
+            'harbor_2_display_name',
+            'ferryterminal',
+            'AbandonedMilitaryBase'
+        ];
 
         /* Vending Machine variables */
         this.knownVendingMachines = [];
@@ -97,6 +119,8 @@ class MapMarkers {
     set patrolHelicopters(patrolHelicopters) { this._patrolHelicopters = patrolHelicopters; }
     get travelingVendors() { return this._travelingVendors; }
     set travelingVendors(travelingVendors) { this._travelingVendors = travelingVendors; }
+    get crates() { return this._crates; }
+    set crates(crates) { this._crates = crates; }
 
     getType(type) {
         if (!Object.values(this.types).includes(type)) {
@@ -122,6 +146,10 @@ class MapMarkers {
 
             case this.types.GenericRadius: {
                 return this.genericRadiuses;
+            } break;
+
+            case this.types.Crate: {
+                return this.crates;
             } break;
 
             case this.types.PatrolHelicopter: {
@@ -261,6 +289,7 @@ class MapMarkers {
         this.updateCargoShips(mapMarkers);
         this.updatePatrolHelicopters(mapMarkers);
         this.updateCH47s(mapMarkers);
+        this.updateCrates(mapMarkers);
         this.updateVendingMachines(mapMarkers);
         this.updateGenericRadiuses(mapMarkers);
         this.updateTravelingVendors(mapMarkers);
@@ -479,6 +508,65 @@ class MapMarkers {
             ch47.x = marker.x;
             ch47.y = marker.y;
             ch47.location = pos;
+        }
+    }
+
+    updateCrates(mapMarkers) {
+        let newMarkers = this.getNewMarkersOfTypeXY(this.types.Crate, mapMarkers.markers);
+        let leftMarkers = this.getLeftMarkersOfTypeXY(this.types.Crate, mapMarkers.markers);
+
+        /* New Crate markers (Locked Crate appeared on map). */
+        for (let marker of newMarkers) {
+            if (this.rustplus.isFirstPoll) {
+                this.crates.push({ x: marker.x, y: marker.y });
+                continue;
+            }
+
+            /* Skip crates near Oil Rigs (handled by heavy scientists / oil rig code) */
+            let isOilRig = false;
+            for (let monument of this.rustplus.map.monuments) {
+                if (monument.token === 'oil_rig_small' || monument.token === 'large_oil_rig') {
+                    if (Map.getDistance(marker.x, marker.y, monument.x, monument.y) <=
+                        Constants.OIL_RIG_CHINOOK_47_MAX_SPAWN_DISTANCE) {
+                        isOilRig = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!isOilRig) {
+                /* This is a CH-47 dropped Locked Crate at a monument */
+                let mapSize = this.rustplus.info.correctedMapSize;
+                let pos = Map.getPos(marker.x, marker.y, mapSize, this.rustplus);
+                const closestMonument = this.getClosestMonument(marker.x, marker.y);
+
+                if (closestMonument && this.rustplus.map.monumentInfo[closestMonument.token]) {
+                    const monumentName = this.rustplus.map.monumentInfo[closestMonument.token].clean;
+                    this.rustplus.sendEvent(
+                        this.rustplus.notificationSettings.chinook47DetectedSetting,
+                        this.client.intlGet(this.rustplus.guildId, 'chinook47DroppedCrate', {
+                            monument: monumentName,
+                            location: pos.string
+                        }),
+                        'chinook',
+                        Constants.COLOR_CHINOOK47_DROPPED_CRATE);
+                } else {
+                    this.rustplus.sendEvent(
+                        this.rustplus.notificationSettings.chinook47DetectedSetting,
+                        this.client.intlGet(this.rustplus.guildId, 'chinook47DroppedCrateAt', {
+                            location: pos.string
+                        }),
+                        'chinook',
+                        Constants.COLOR_CHINOOK47_DROPPED_CRATE);
+                }
+            }
+
+            this.crates.push({ x: marker.x, y: marker.y });
+        }
+
+        /* Crate markers that have left (crate was looted or despawned). */
+        for (let marker of leftMarkers) {
+            this.crates = this.crates.filter(e => !(e.x === marker.x && e.y === marker.y));
         }
     }
 
@@ -862,6 +950,7 @@ class MapMarkers {
         this.vendingMachines = [];
         this.ch47s = [];
         this.cargoShips = [];
+        this.crates = [];
         this.genericRadiuses = [];
         this.patrolHelicopters = [];
         this.travelingVendors = [];

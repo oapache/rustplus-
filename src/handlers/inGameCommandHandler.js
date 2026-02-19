@@ -37,6 +37,22 @@ module.exports = {
         const commandLowerCase = command.toLowerCase();
         const prefix = rustplus.generalSettings.prefix;
 
+        /* Deduplication: prevent processing the same command twice within 5 seconds */
+        const dedupKey = `${callerSteamId}:${commandLowerCase}`;
+        const now = Date.now();
+        if (!rustplus._commandDedup) rustplus._commandDedup = Object.create(null);
+        if (rustplus._commandDedup[dedupKey] && (now - rustplus._commandDedup[dedupKey]) < 5000) {
+            return true;
+        }
+        rustplus._commandDedup[dedupKey] = now;
+        /* Clean old dedup entries */
+        const dedupKeys = Object.keys(rustplus._commandDedup);
+        if (dedupKeys.length > 100) {
+            for (const key of dedupKeys) {
+                if (now - rustplus._commandDedup[key] > 10000) delete rustplus._commandDedup[key];
+            }
+        }
+
         if (!rustplus.isOperational) {
             return false;
         }
@@ -50,6 +66,12 @@ module.exports = {
         else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxAlive')}`) ||
             commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxAlive')}`)) {
             rustplus.sendInGameMessage(rustplus.getCommandAlive(command));
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxCam')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxCam')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxCam')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxCam')} `)) {
+            rustplus.sendInGameMessage(rustplus.getCommandCam(command));
         }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxCargo')}` ||
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxCargo')}`) {
@@ -68,6 +90,10 @@ module.exports = {
         else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxCraft')}`) ||
             commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxCraft')}`)) {
             rustplus.sendInGameMessage(rustplus.getCommandCraft(command));
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxCraftcalc')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxCraftcalc')} `)) {
+            rustplus.sendInGameMessage(rustplus.getCommandCraftcalc(command));
         }
         else if ((commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxDeath')} `) ||
             commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxDeaths')}`)) ||
@@ -110,8 +136,14 @@ module.exports = {
             rustplus.sendInGameMessage(rustplus.getCommandMarket(command));
         }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxMute')}` ||
-            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxMute')}`) {
-            rustplus.sendInGameMessage(rustplus.getCommandMute());
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxMute')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxMute')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxMute')} `) ||
+            commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxSilent')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxSilent')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxSilent')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxSilent')} `)) {
+            rustplus.sendInGameMessage(rustplus.getCommandMute(command));
         }
         else if ((commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxNote')} `) ||
             commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxNotes')}`) ||
@@ -137,6 +169,10 @@ module.exports = {
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxPop')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandPop());
         }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxPrice')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxPrice')} `)) {
+            rustplus.sendInGameMessage(rustplus.getCommandPrice(command));
+        }
         else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxProx')}`) ||
             commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxProx')}`)) {
             rustplus.sendInGameMessage(await rustplus.getCommandProx(command, callerSteamId));
@@ -144,6 +180,10 @@ module.exports = {
         else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxRecycle')}`) ||
             commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxRecycle')}`)) {
             rustplus.sendInGameMessage(rustplus.getCommandRecycle(command));
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxRaid')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxRaid')} `)) {
+            rustplus.sendInGameMessage(rustplus.getCommandRaid(command));
         }
         else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxResearch')}`) ||
             commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxResearch')}`)) {
@@ -169,9 +209,75 @@ module.exports = {
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxTeam')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandTeam());
         }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxTc')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxTc')}`) {
+            rustplus.sendInGameMessage(rustplus.getCommandTc());
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxLocate')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxLocate')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxLoc')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxLoc')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandLocate(command, callerSteamId));
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxNearby')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxNearby')}`) {
+            rustplus.sendInGameMessage(await rustplus.getCommandNearby(callerSteamId));
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxTeammate')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxTeammate')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandTeammate(command));
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxTeamleader')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxTeamleader')}` ||
+            commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxLead')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxLead')}`) {
+            rustplus.sendInGameMessage(await rustplus.getCommandTeamLeader());
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxPing')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxPing')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxPing')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxPing')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandPing(command, callerSteamId));
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxDistance')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxDistance')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxDist')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxDist')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandDistance(command, callerSteamId));
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxMonument')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxMonument')}` ||
+            commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxMon')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxMon')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxMonument')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxMonument')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxMon')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxMon')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandMonument(command));
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxAlert')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxAlert')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxAlert')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxAlert')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandAlert(command));
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxWatch')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxWatch')}` ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxWatch')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxWatch')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandWatch(command));
+        }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxTime')}` ||
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxTime')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandTime());
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxDay')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxDay')}`) {
+            rustplus.sendInGameMessage(rustplus.getCommandDay());
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxNight')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxNight')}`) {
+            rustplus.sendInGameMessage(rustplus.getCommandNight());
         }
         else if ((commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxTimer')} `) ||
             commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxTimers')}`) ||
@@ -192,7 +298,9 @@ module.exports = {
             rustplus.sendInGameMessage(await rustplus.getCommandTTS(command, callerName));
         }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxUnmute')}` ||
-            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxUnmute')}`) {
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxUnmute')}` ||
+            commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxUnsilent')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxUnsilent')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandUnmute());
         }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxUpkeep')}` ||
@@ -203,6 +311,10 @@ module.exports = {
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxUptime')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandUptime());
         }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxVend')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxVend')} `)) {
+            rustplus.sendInGameMessage(rustplus.getCommandVend(command));
+        }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxWipe')}` ||
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxWipe')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandWipe());
@@ -210,6 +322,10 @@ module.exports = {
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxTravelingVendor')}` ||
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxTravelingVendor')}`) {
             rustplus.sendInGameMessage(rustplus.getCommandTravelingVendor());
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxTracker')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxTracker')} `)) {
+            rustplus.sendInGameMessage(await rustplus.getCommandTracker(command));
         }
         else {
             /* Maybe a custom command? */

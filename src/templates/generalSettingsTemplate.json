@@ -1,9 +1,9 @@
 {
-    "language": "en",
+    "language": "pt",
     "voiceGender": "male",
     "prefix": "!",
     "muteInGameBotMessages": false,
-    "trademark": "rustplusplus",
+    "trademark": "SR",
     "inGameCommandsEnabled": true,
     "fcmAlarmNotificationEnabled": false,
     "fcmAlarmNotificationEveryone": false,

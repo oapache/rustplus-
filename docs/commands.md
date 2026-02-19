@@ -346,32 +346,46 @@ Subcommand | Options | Description | Required
 In-Game Command | Description
 --------------- | -----------
 [**afk**](commands.md#afk) | Get the currently afk players in your team.
+[**alert**](commands.md#alert) | Set connect/disconnect alerts for specific players.
 [**alive**](commands.md#alive) | Get the player with the longest time alive.
+[**cam**](commands.md#cam) | Get CCTV codes for a monument.
 [**cargo**](commands.md#cargo) | Get information about CargoShip (Location, time till enters egress stage, time since last on map).
 [**chinook**](commands.md#chinook) | Get information about Chinook 47 (Location, time since last on map).
 [**connection/connections**](commands.md#connectionconnections) | Get recent connection events.
 [**craft**](commands.md#craft-ingame) | Display the cost to craft an item.
+[**craftcalc**](commands.md#craftcalc) | Calculate total raw materials needed to craft an item.
 [**death/deaths**](commands.md#deathdeaths) | Get recent death events.
 [**decay**](commands.md#decay-ingame) | Display the decay time of an item.
+[**distance/dist**](commands.md#distancedist) | Get the distance between two players or monuments.
 [**events**](commands.md#events) | Get recent events.
 [**heli**](commands.md#heli) | Get information about Patrol Helicopter (Location, time since last downed, time since last on map).
 [**large**](commands.md#large) | Get information about Large Oil Rig (Time till crate unlocks, time since last trigger).
 [**leader**](commands.md#leader-1) | Give/Take the Team Leadership.
+[**locate/loc**](commands.md#locateloc) | Locate a teammate on the map.
 [**marker**](commands.md#marker) | Set custom markers anywhere on the map.
 [**market**](commands.md#market-ingame) | Search for items in vending machines or subscribe/unsubscribe to items.
-[**mute**](commands.md#mute) | Mute the bot from the In-Game Team Chat.
+[**monument/mon**](commands.md#monumentmon) | Get the grid location of monuments on the map.
+[**mute**](commands.md#mute) | Mute the bot from the In-Game Team Chat (supports timed mute).
+[**nearby**](commands.md#nearby) | Get the three closest teammates to you.
 [**note/notes**](commands.md#notenotes) | Create notes about meaningful things.
 [**offline**](commands.md#offline) | Get the currently offline players in your team.
 [**online**](commands.md#online) | Get the currently online players in your team.
+[**ping**](commands.md#ping) | Broadcast your position periodically to team chat.
 [**player/players**](commands.md#playerplayers) | Get the names and playtime of the currently online players on the server (Based on Battlemetrics).
 [**pop**](commands.md#pop) | Get the current population of the server including queue size and max population.
+[**price**](commands.md#price) | Search vending machines for an item sorted by cheapest price.
 [**prox**](commands.md#prox) | Get the distance to the three closest teammates.
+[**raid**](commands.md#raid) | Get the raid cost for a building/deployable.
 [**recycle**](commands.md#recycle-ingame) | Display the output of recycling an item.
 [**research**](commands.md#research-ingame) | Display the cost to research an item.
 [**send**](commands.md#send) | Send a message to a discord user.
+[**silent/unsilent**](commands.md#silentunsilent) | Aliases for mute/unmute.
 [**small**](commands.md#small) | Get information about Small Oil Rig (Time till crate unlocks, time since last trigger).
 [**steamid**](commands.md#steamid) | Get the steamid of a teammate.
+[**tc**](commands.md#tc) | Get Tool Cupboard status (upkeep, decay, protection time).
 [**team**](commands.md#team) | Get the names of all members in the team.
+[**teammate**](commands.md#teammate) | Get detailed info about a specific teammate.
+[**teamleader/lead**](commands.md#teamleaderlead) | Get the team leader's name and location.
 [**time**](commands.md#time) | Get the current time In-Game and time till day/night.
 [**timer**](commands.md#timer) | Set custom timers that will notify whenever the timer have expired.
 [**tr**](commands.md#tr) | Translate a text to another language.
@@ -381,6 +395,7 @@ In-Game Command | Description
 [**upkeep**](commands.md#upkeep) | Get the upkeep time of all connected tool cupboard monitors.
 [**uptime**](commands.md#uptime-ingame) | Display uptime of the bot and server.
 [**vendor**](commands.md#vendor) | Get information about the Traveling Vendor (Current Location, Time since last vendor)
+[**watch**](commands.md#watch) | Watch a map zone and get alerts when players enter it.
 [**wipe**](commands.md#wipe) | Get the time since it was wiped.
 
 
@@ -393,6 +408,16 @@ In-Game Command | Description
 ![In-Game Command afk Image](images/ingame_commands/afk_ingame.png)
 
 
+## **alert**
+
+> **Set connect/disconnect alerts for specific players.** When a watched player connects or disconnects from the server, you will receive an in-game team chat notification. Toggle a player by running the command again with the same name.
+<br>Command: `!alert <player name>` - Toggle alert for a player
+<br>Command: `!alert list` - Show all active alerts
+<br>Command: `!alert clear` - Remove all alerts
+
+*Enhanced command by ApachE.*
+
+
 ## **alive**
 
 > **Get the player with the longest time alive or the alive time of a teammate.**
@@ -400,6 +425,16 @@ In-Game Command | Description
 <br>Command: `!alive Alle`
 
 ![In-Game Command alive Image](images/ingame_commands/alive_ingame.png)
+
+
+## **cam**
+
+> **Get CCTV camera codes for a monument.** Without arguments, lists all monuments with known CCTV codes. With a monument name, shows the specific codes for that monument. Supports partial/fuzzy monument name matching.
+<br>Command: `!cam` - List all monuments with CCTV codes
+<br>Command: `!cam dome` - Get CCTV codes for Dome
+<br>Command: `!cam launch` - Get CCTV codes for Launch Site
+
+*Enhanced command by ApachE.*
 
 
 ## **cargo**
@@ -437,6 +472,16 @@ In-Game Command | Description
 ![In-Game Command craft Image](images/ingame_commands/craft_ingame.png)
 
 
+## **craftcalc**
+
+> **Calculate the total raw materials needed to craft an item.** Recursively breaks down all intermediate components into base resources (wood, stone, metal fragments, sulfur, etc.). Quantity is optional (default 1).
+<br>Command: `!craftcalc <item-name> [quantity]`
+<br>Command: `!craftcalc Assault Rifle`
+<br>Command: `!craftcalc rocket 10`
+
+*Enhanced command by ApachE.*
+
+
 ## **death/deaths**
 
 > **Get recent death events of the team or from a specific teammate.**
@@ -455,6 +500,17 @@ In-Game Command | Description
 <br>Command: `!decay armored wall 450`
 
 ![In-Game Command decay Image](images/ingame_commands/decay_ingame.png)
+
+
+## **distance/dist**
+
+> **Get the distance between two players or monuments.** Accepts player names, monument names, or a mix. Use "to" to separate the two points, or space-separated names. If only one point is given, your own position is used as the second point.
+<br>Command: `!distance <A> to <B>`
+<br>Command: `!distance Outpost to Launch Site`
+<br>Command: `!distance Alle`
+<br>Command: `!dist dome outpost`
+
+*Enhanced command by ApachE.*
 
 
 ## **events**
@@ -496,6 +552,24 @@ Subcommand | Description | Required
 ![In-Game Command leader Image](images/ingame_commands/leader_ingame.png)
 
 
+## **locate/loc**
+
+> **Locate a teammate on the map.** Shows the player's current grid position and nearby monument. Supports partial name matching.
+<br>Command: `!locate <name>`
+<br>Command: `!loc Alle`
+
+*Enhanced command by ApachE.*
+
+
+## **locate/loc**
+
+> **Locate a teammate on the map.** Shows the player's current grid position and nearby monument. Supports partial name matching.
+<br>Command: `!locate <name>`
+<br>Command: `!loc Alle`
+
+*Enhanced command by ApachE.*
+
+
 ## **marker**
 
 > **Set custom markers anywhere on the map.** This command can be very useful for small stash locations. Place down a small stash, create a marker on that spot and be able to navigate back to that exact place at a later stage. To list all registered markers, run `!markers`.
@@ -535,6 +609,16 @@ Subcommand | Description | Required
 
 ![In-Game Command mute Image](images/ingame_commands/mute_ingame.png)
 
+*Enhanced mute with timer by ApachE.*
+
+
+## **nearby**
+
+> **Get the three closest teammates to you.** Shows teammate names with distance and grid location.
+<br>Command: `!nearby`
+
+*Enhanced command by ApachE.*
+
 
 ## **note/notes**
 
@@ -564,6 +648,16 @@ Subcommand | Description | Required
 ![In-Game Command online Image](images/ingame_commands/online_ingame.png)
 
 
+## **ping**
+
+> **Broadcast your position periodically to team chat.** Run without arguments for a one-shot position broadcast. With a time duration, broadcasts every 30 seconds for that duration. Use `!ping stop` to cancel an active ping.
+<br>Command: `!ping` - One-shot position broadcast
+<br>Command: `!ping 5m` - Broadcast every 30s for 5 minutes
+<br>Command: `!ping stop` - Stop active ping
+
+*Enhanced command by ApachE.*
+
+
 ## **player/players**
 
 > **Get the names and playtime of the currently online players on the server (Based on Battlemetrics).** To get all the currently online players on the server run `!players`. To get the information from a certain player run `!player <name or part of name>`.
@@ -580,11 +674,31 @@ Subcommand | Description | Required
 ![In-Game Command pop Image](images/ingame_commands/pop_ingame.png)
 
 
+## **price**
+
+> **Search vending machines for an item sorted by cheapest price.** Scans all active vending machines on the map and returns where to buy the item, how much it costs, and stock levels.
+<br>Command: `!price <item-name>`
+<br>Command: `!price Assault Rifle`
+<br>Command: `!price sulfur`
+
+*Enhanced command by ApachE.*
+
+
 ## **prox**
 
 > **Get the distance to the three closest teammates.** To get the three closest teammates run `!prox`. To get the distance to a team member run `!prox <name or part of name>`.
 
 ![In-Game Command prox Image](images/ingame_commands/prox_ingame.png)
+
+
+## **raid**
+
+> **Get the raid cost for a building or deployable.** Shows the number of C4, Satchel Charges, Rockets, and Explosive 5.56 needed, plus total sulfur cost for each method.
+<br>Command: `!raid <item-name>`
+<br>Command: `!raid stone wall`
+<br>Command: `!raid sheet metal door`
+
+*Enhanced command by ApachE.*
 
 
 ## **recycle ingame**
@@ -615,6 +729,16 @@ Subcommand | Description | Required
 ![In-Game Command send Image](images/ingame_commands/send_ingame.png)
 
 
+## **silent/unsilent**
+
+> **Aliases for mute/unmute.** `!silent` works the same as `!mute` (including timed mute). `!unsilent` works the same as `!unmute`.
+<br>Command: `!silent` - Mute the bot
+<br>Command: `!silent 10m` - Mute for 10 minutes
+<br>Command: `!unsilent` - Unmute the bot
+
+*Enhanced command by ApachE.*
+
+
 ## **small**
 
 > **Get information about Small Oil Rig (Time till crate unlocks, time since last trigger).**
@@ -634,12 +758,38 @@ Subcommand | Description | Required
 ![In-Game Command steamid Image](images/ingame_commands/steamid_ingame.png)
 
 
+## **tc**
+
+> **Get Tool Cupboard status.** Shows all connected Tool Cupboard storage monitors with their current upkeep status, remaining protection time, or decay warning.
+<br>Command: `!tc`
+
+*Enhanced command by ApachE.*
+
+
 ## **team**
 
 > **Get the names of all members in the team.**
 <br>Command: `!team`
 
 ![In-Game Command team Image](images/ingame_commands/team_ingame.png)
+
+
+## **teammate**
+
+> **Get detailed info about a specific teammate.** Shows the teammate's online/offline status, alive/dead status, grid position, alive time, and AFK time.
+<br>Command: `!teammate <name>`
+<br>Command: `!teammate Alle`
+
+*Enhanced command by ApachE.*
+
+
+## **teamleader/lead**
+
+> **Get the team leader's name and current location.**
+<br>Command: `!teamleader`
+<br>Command: `!lead`
+
+*Enhanced command by ApachE.*
 
 
 ## **time**
@@ -730,3 +880,15 @@ Subcommand | Description | Required
 <br>Command: `!wipe`
 
 ![In-Game Command wipe Image](images/ingame_commands/wipe_ingame.png)
+
+
+## **watch**
+
+> **Watch a map zone and get alerts when players enter it.** Define a grid zone with optional radius (in grid cells) and name. Get notified via in-game team chat when any team member enters the zone. The alert resets when the player leaves, so re-entry triggers a new alert.
+<br>Command: `!watch <grid> [radius] [name]` - Add a watch zone
+<br>Command: `!watch G5 2 Base` - Watch 2-cell radius around G5, named "Base"
+<br>Command: `!watch list` - Show all active watches
+<br>Command: `!watch remove <name>` - Remove a specific watch
+<br>Command: `!watch clear` - Remove all watches
+
+*Enhanced command by ApachE.*

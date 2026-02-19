@@ -166,6 +166,14 @@ module.exports = {
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxTime')}`) {
             response = rustplus.getCommandTime();
         }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxDay')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxDay')}`) {
+            response = rustplus.getCommandDay();
+        }
+        else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxNight')}` ||
+            commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxNight')}`) {
+            response = rustplus.getCommandNight();
+        }
         else if ((commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxTimer')} `) ||
             commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxTimers')}`) ||
             (commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxTimer')} `) ||
@@ -195,6 +203,10 @@ module.exports = {
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxUptime')}` ||
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxUptime')}`) {
             response = rustplus.getCommandUptime();
+        }
+        else if (commandLowerCase.startsWith(`${prefix}${client.intlGet('en', 'commandSyntaxVend')} `) ||
+            commandLowerCase.startsWith(`${prefix}${client.intlGet(guildId, 'commandSyntaxVend')} `)) {
+            response = rustplus.getCommandVend(command);
         }
         else if (commandLowerCase === `${prefix}${client.intlGet('en', 'commandSyntaxWipe')}` ||
             commandLowerCase === `${prefix}${client.intlGet(guildId, 'commandSyntaxWipe')}`) {
